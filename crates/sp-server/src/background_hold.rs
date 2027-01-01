@@ -228,7 +228,11 @@ pub(crate) async fn run(
                 if changed.is_err() {
                     return;
                 }
-                let scene = on_air.borrow_and_update().scene.clone();
+                let program = on_air.borrow_and_update().clone();
+                if program.sound_only {
+                    continue; // #450: the scene on program stayed
+                }
+                let scene = program.scene;
                 match rule::press_of(scene.as_deref()) {
                     Press::Hold => {
                         arm(&pool, now_ms(), hold_for).await;

@@ -89,7 +89,7 @@ fn the_resolver_names_the_share_and_it_is_no_wall_owner() {
     let on = OnAir {
         seq: 1,
         source: Some(PROGRAM_SHARE_ID),
-        scene: None,
+        ..OnAir::default()
     };
     assert_eq!(program_scene_name(&on).as_deref(), Some("Zdieľanie NB"));
     assert_eq!(wall_owner(&on), None);

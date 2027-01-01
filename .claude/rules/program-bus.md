@@ -111,6 +111,7 @@ The full text of this rule is in `.claude/rules-reference/program-bus.md`, which
 - 692: SP-program's receiver (#221 B4 step 6, `ndi_health_expect.rs`)
 - 726: Tests
 - 751: The standby black is marked, so MAX draws it as Black (#279 P3a)
+- 760: The picture and the sound chosen apart (#450, `program_bus_sound.rs`)
 
 <!-- rules-split 91686260 f376c9ad a4ae8d56 9ce6bc9e 7b6b7d26 296d111d adcec19f 5a195c4f 16353c55 f3e3efbd d273a16b 6afbd804 1551f60f 85ffd734 435e73d2 dcc46cd6 8b1a2bca 33e04aa8 20ad0637 8b72cd49 172a5b30 7bffb9ef -->
 

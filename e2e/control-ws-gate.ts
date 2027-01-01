@@ -2,8 +2,8 @@
  * #410: the verdict of the post-deploy controller-socket gate
  * (`post-deploy-control-ws.spec.ts`). Pure: the spec reads the box and the
  * socket, this decides. The contract is `docs/control-api.md`, "The pushed
- * state": every frame is the WHOLE state, `{type, v, source, fading,
- * cut_refused, on_air}`, and nothing else (#410: a `previous` the doc
+ * state": every frame is the WHOLE state, `{type, v, source,
+ * sound_source, sound_held, fading, cut_refused, on_air}`, and nothing else (#410: a `previous` the doc
  * promised was null within ms of every cut on the box, so it left the
  * contract; a field the server does not keep must never come back unseen).
  */
@@ -13,6 +13,9 @@ export interface ControlFrame {
   type: "program";
   v: number;
   source: number | null;
+  /** #450: the source of the sound, and whether it was chosen apart. */
+  sound_source: number | null;
+  sound_held: boolean;
   fading: boolean;
   cut_refused: { source: number; reason: string }[] | null;
   on_air: { playlist_id: number; video_id: number; title: string | null } | null;
@@ -30,7 +33,7 @@ export const CUT_FRAME_BUDGET_MS = 1_000;
 
 const isInt = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x);
 /** The contract's fields, every one of them in every frame. */
-export const FIELDS = ["type", "v", "source", "fading", "cut_refused", "on_air"];
+export const FIELDS = ["type", "v", "source", "sound_source", "sound_held", "fading", "cut_refused", "on_air"];
 const intOrNull = (x: unknown) => x === null || isInt(x);
 
 /** What is wrong with one frame's shape; empty when it is the contract's. */
@@ -50,6 +53,8 @@ export function shapeFailures(text: string): string[] {
   if (o.type !== "program") out.push(`type ${JSON.stringify(o.type)}, not "program"`);
   if (o.v !== 1) out.push(`v ${JSON.stringify(o.v)}, not 1`);
   if (!intOrNull(o.source)) out.push(`source ${JSON.stringify(o.source)}`);
+  if (!intOrNull(o.sound_source)) out.push(`sound_source ${JSON.stringify(o.sound_source)}`);
+  if (typeof o.sound_held !== "boolean") out.push(`sound_held ${JSON.stringify(o.sound_held)}`);
   if (typeof o.fading !== "boolean") out.push(`fading ${JSON.stringify(o.fading)}`);
   const refused = o.cut_refused;
   if (

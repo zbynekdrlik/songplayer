@@ -909,7 +909,7 @@ async fn the_selected_source_persists_and_reloads() {
     assert_eq!(restore_selected_source(&pool, &bus).await, None);
     assert_eq!(bus.status().source, None);
 
-    persist_selected_source(&pool, 7).await.unwrap();
+    persist_and_cut(&pool, &bus, 7, None).await.unwrap();
     assert_eq!(
         crate::db::models::get_setting(&pool, SETTING_PROGRAM_SOURCE)
             .await

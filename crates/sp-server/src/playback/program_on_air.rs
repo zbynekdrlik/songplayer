@@ -20,8 +20,8 @@
 //!   (`program_authority.rs`, the playback authority).
 //! - #221 (release 0.69.0 review 🟡 2): [`wall_owner`] is the ONE playlist
 //!   that writes the shared wall outputs; the authority publishes it with
-//!   the set. #221 B4 step 6: the set is that playlist alone (no more cg OBS
-//!   record), so it has at most one member.
+//!   the set. #450: the set is that playlist and the one whose sound is held
+//!   ([`OnAir::sound`]), which never writes the wall.
 //!
 //! `/api/v1/status`, the controller socket (`api/control_ws.rs`, #410) and
 //! the playback authority (L4b) read them.
@@ -31,6 +31,8 @@ use std::collections::BTreeSet;
 use sp_core::config::{
     PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL,
 };
+
+use super::program_bus::Change;
 
 /// What the program shows, as the bus last published it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -43,15 +45,42 @@ pub struct OnAir {
     /// The scene name the source was selected for; `None` when the publisher
     /// knew none (the resolver then names the screen share by its label).
     pub scene: Option<String>,
+    /// #450: the source of the held sound; `None` = the sound follows the
+    /// picture.
+    pub sound: Option<i64>,
+    /// #450: this publication switched the sound alone.
+    pub sound_only: bool,
 }
 
 impl OnAir {
-    /// The publication after this one: `source` on air for `scene`.
-    pub fn next(&self, source: i64, scene: Option<&str>) -> Self {
+    /// The publication after this one, `change` made.
+    pub fn after(&self, change: Change) -> Self {
+        let sound_only = change.picture.is_none();
+        let (source, scene) = match change.picture {
+            Some((source, scene)) => (Some(source), scene),
+            None => (self.source, self.scene.clone()),
+        };
         Self {
             seq: self.seq + 1,
-            source: Some(source),
-            scene: scene.map(str::to_string),
+            source,
+            scene,
+            sound: change.sound,
+            sound_only,
+        }
+    }
+
+    /// The source the sound comes from: the held one, else the picture's.
+    pub fn sound_source(&self) -> Option<i64> {
+        self.sound.or(self.source)
+    }
+
+    /// The source this publication put on program: the picture's, or the
+    /// held sound's when the sound alone was switched.
+    pub fn cut_to(&self) -> Option<i64> {
+        if self.sound_only {
+            self.sound
+        } else {
+            self.source
         }
     }
 }
@@ -84,10 +113,10 @@ pub fn wall_owner(on_air: &OnAir) -> Option<i64> {
 }
 
 /// #221 L4b (design record 5873773896 §1e; B4 step 6): the playlists on air
-/// — the wall owner, `SP-program`'s playlist, alone. Every consumer takes
-/// `SP-program` now, so a playlist off it plays for nobody. At most one.
+/// — `SP-program`'s playlist (the wall owner) and, #450, the held sound's.
+/// Every consumer takes `SP-program`, so any other plays for nobody.
 pub fn on_air_set(on_air: &OnAir) -> BTreeSet<i64> {
-    wall_owner(on_air).into_iter().collect()
+    wall_owner(on_air).into_iter().chain(on_air.sound).collect()
 }
 
 /// #221 L4b: the `(playlist, on)` events of a change from `previous` to

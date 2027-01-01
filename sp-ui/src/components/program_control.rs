@@ -19,6 +19,10 @@
 //! of N ms or a hard cut, from Nastavenia or the default) and a running
 //! fade's progress; a phone leaves it out.
 //!
+//! #450: beside each playlist's and presentation's cut stands its sound icon
+//! (`program.rs` `SoundButton`, testid `program-sound`): only its sound goes
+//! on program. While a sound is held, `program-source` names both.
+//!
 //! #221: a playlist the server refuses (inactive, or no scene in its catalog)
 //! is disabled with the reason; a cut refused before that was known shows
 //! "Strih odmietnutý: <why>" under the bar, over the page, which never moves.
@@ -38,7 +42,7 @@ use sp_core::shell;
 use wasm_bindgen::JsCast;
 
 use crate::app::Page;
-use crate::components::program::{CutButton, Program, ProgramState, source_name};
+use crate::components::program::{CutButton, Program, ProgramState, SoundButton, source_name};
 use crate::store::DashboardStore;
 
 /// Scroll `row` (only it, never the page) so that the button of the source on
@@ -86,9 +90,16 @@ pub fn ProgramControl() -> impl IntoView {
         if !known.get() {
             return "…".to_string();
         }
-        store
-            .playlists
-            .with(|all| source_name(program.source.get(), all))
+        let held = program
+            .state
+            .with(|s| s.as_ref().and_then(ProgramState::held_sound));
+        store.playlists.with(|all| {
+            let picture = source_name(program.source.get(), all);
+            match held {
+                Some(_) => format!("{picture} + zvuk {}", source_name(held, all)),
+                None => picture,
+            }
+        })
     });
     let presentations = Memo::new(move |_| {
         store
@@ -125,9 +136,14 @@ pub fn ProgramControl() -> impl IntoView {
             <For
                 each=move || pick(shell::cut_groups(&store.playlists.get()))
                 key=|p| (p.id, p.name.clone())
-                children=move |p| view! {
-                    <CutButton source=p.id testid="program-cut" class="program-cut">{p.name}</CutButton>
-                }
+                children=move |p| {
+                    let name = p.name.clone();
+                    view! {
+                    <span class="program-pair">
+                        <CutButton source=p.id testid="program-cut" class="program-cut">{p.name}</CutButton>
+                        <SoundButton source=p.id name />
+                    </span>
+                }}
             />
         }
     };

@@ -77,7 +77,7 @@ use tokio::sync::watch;
 use tracing::info;
 
 use crate::playback::audio_out::AudioOutputs;
-use crate::playback::fleet_shift::{self, FleetShift};
+use crate::playback::fleet_shift::FleetShift;
 use crate::playback::program_max::MaxOut;
 use crate::playback::program_on_air::OnAir;
 use crate::playback::program_output_timing::{
@@ -96,6 +96,10 @@ pub const PROGRAM_NDI_NAME: &str = "SP-program";
 /// DB setting that persists the selected program source (a playlist id, or
 /// `sp_core::config::PROGRAM_BLANK_ID`).
 pub const SETTING_PROGRAM_SOURCE: &str = "program_source";
+
+/// #450: DB setting that persists the source of a held sound (a playlist id;
+/// empty = the sound follows the picture).
+pub const SETTING_PROGRAM_SOUND: &str = "program_sound";
 
 /// A cut takes effect this many slots after the NEXT boundary (design: next
 /// boundary + 1 slot, ~33–67 ms after the click).
@@ -130,6 +134,10 @@ use window::{Delivery, WindowStep};
 #[path = "program_bus_audio.rs"]
 mod audio;
 pub use audio::AudioTake;
+// #450: the picture and the sound chosen apart: the bus's switches, a child too.
+#[path = "program_bus_sound.rs"]
+mod sound;
+pub use sound::Change;
 
 /// One program boundary for the `SP-program` sender.
 pub enum ProgramJob {
@@ -212,6 +220,11 @@ pub struct ProgramStatus {
     /// The selected source (playlist id); `None` = nothing selected yet (the
     /// program carries its standby pair).
     pub source: Option<i64>,
+    /// #450: the source the sound comes from.
+    pub sound_source: Option<i64>,
+    /// #450: the sound was chosen apart: it stays on its source while the
+    /// picture is cut to a presentation.
+    pub sound_held: bool,
     /// The source before the latest cut, while it still owns boundaries.
     pub previous: Option<i64>,
     /// First boundary the selected source owns; `None` for a source restored
@@ -681,6 +694,8 @@ impl ProgramCore {
         ProgramStatus {
             ndi_name: PROGRAM_NDI_NAME,
             source: self.selected(),
+            sound_source: self.selected(),
+            sound_held: false,
             previous: self.segments.iter().rev().nth(1).map(|&(_, pid)| pid),
             cut_boundary_100ns: self
                 .segments
@@ -721,7 +736,10 @@ pub enum Take {
 }
 
 struct BusState {
+    /// The picture's (with no `sound`, its audio too).
     core: ProgramCore,
+    /// #450: the sound's (`program_bus_sound.rs`); `None` = the audio side is off.
+    sound: Option<ProgramCore>,
     stop: bool,
 }
 
@@ -752,7 +770,7 @@ pub struct ProgramBus {
     /// selection (`program_on_air.rs`).
     on_air: watch::Sender<OnAir>,
     /// #221: one switch at a time, in arrival order, across every client
-    /// (`program_switch::switch_source`: its catalog read, persist and cut
+    /// (`program_switch::switch_program`: its catalog read, persist and cut
     /// as one).
     switch_order: tokio::sync::Mutex<()>,
 }
@@ -768,6 +786,7 @@ impl ProgramBus {
         Self {
             state: Mutex::new(BusState {
                 core: ProgramCore::new(),
+                sound: None,
                 stop: false,
             }),
             ready: Condvar::new(),
@@ -809,70 +828,14 @@ impl ProgramBus {
         &self.item
     }
 
-    /// See [`ProgramCore::set_transition`].
-    pub fn set_transition(&self, spec: TransitionSpec) -> bool {
-        self.lock().core.set_transition(spec)
-    }
-
-    /// See [`ProgramCore::hold_for`].
-    pub fn hold_for(&self, pid: i64) -> Option<Hold> {
-        self.lock().core.hold_for(pid)
-    }
-
     fn lock(&self) -> MutexGuard<'_, BusState> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// See [`ProgramCore::is_candidate`].
-    pub fn is_candidate(&self, pid: i64) -> bool {
-        self.lock().core.is_candidate(pid)
-    }
-
-    /// See [`ProgramCore::touch`].
-    pub fn touch(&self, pid: i64, stamp_100ns: i64) -> bool {
-        self.lock().core.touch(pid, stamp_100ns)
-    }
-
-    /// See [`ProgramCore::offer`].
-    pub fn offer(&self, pid: i64, job: SubmitJob) -> OfferOutcome {
-        let outcome = self.lock().core.offer(pid, job);
-        self.notify(); // the waiters re-check their queues themselves
-        outcome
-    }
-
-    /// Release missed boundaries (the sender thread's per-boundary check).
-    pub fn release_due(&self, now_100ns: i64) {
-        self.lock().core.release(now_100ns);
-        self.notify();
-    }
-
-    /// Cut the program to `pid` (see [`ProgramCore::cut`]), publish it as on
-    /// air for `scene`, and return the new state. #221: EVERY cut is
-    /// published, a cut to the source already on air too, under the state
-    /// lock (so in cut order).
-    pub fn cut(&self, pid: i64, now_100ns: i64, scene: Option<&str>) -> ProgramStatus {
-        let mut st = self.lock();
-        st.core.cut(pid, now_100ns);
-        self.publish(pid, scene);
-        let line = self.line.status();
-        st.core
-            .status()
-            .with_line(line)
-            .on_wire(fleet_shift::global())
-    }
-
-    /// See [`ProgramCore::select_initial`]; published as on air for `scene`.
-    pub fn select_initial(&self, pid: i64, scene: Option<&str>) {
-        let mut st = self.lock();
-        st.core.select_initial(pid);
-        self.publish(pid, scene);
-    }
-
-    /// #221: publish `source` as on air for `scene` (`seq` + 1). Always
-    /// `send_modify`: `send` drops the value while nobody subscribed yet.
-    fn publish(&self, source: i64, scene: Option<&str>) {
-        self.on_air
-            .send_modify(|on_air| *on_air = on_air.next(source, scene));
+    /// #221: publish `next` as on air (`OnAir::after`). Always `send_modify`:
+    /// `send` drops the value while nobody subscribed yet.
+    fn publish(&self, next: OnAir) {
+        self.on_air.send_modify(|on_air| *on_air = next);
     }
 
     /// #221: a receiver of what is on air; it has seen the current value, so
@@ -889,13 +852,6 @@ impl ProgramBus {
     /// #221: the order of the switches (`program_switch`).
     pub fn switch_order(&self) -> &tokio::sync::Mutex<()> {
         &self.switch_order
-    }
-
-    pub fn status(&self) -> ProgramStatus {
-        let status = self.lock().core.status();
-        status
-            .with_line(self.line.status())
-            .on_wire(fleet_shift::global())
     }
 
     /// Sender thread: the next queued boundary, waiting at most `wait` for one.
@@ -956,7 +912,7 @@ pub fn installed() -> Option<&'static Arc<ProgramBus>> {
 // The selected source's persistence (#209), a child for the 1000-line cap.
 #[path = "program_bus_persist.rs"]
 mod persist;
-pub use persist::{persist_and_cut, persist_selected_source, restore_selected_source};
+pub use persist::{persist_and_change, persist_and_cut, restore_selected_source};
 
 #[cfg(test)]
 #[path = "program_bus_tests.rs"]

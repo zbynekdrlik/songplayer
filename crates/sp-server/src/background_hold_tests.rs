@@ -228,6 +228,18 @@ async fn the_watcher_arms_on_sp_90s_re_arms_and_releases_on_sp_slow() {
         .unwrap();
     assert!(again > first);
 
+    // #450: a sound switched under it presses no scene.
+    let sound = |sound| crate::playback::program_bus::Change {
+        picture: None,
+        sound,
+    };
+    bus.change(sound(Some(7)), utc_now_100ns());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        stored_until(&pool).await,
+        Some(again),
+        "a sound re-arms nothing"
+    );
     bus.cut(7, utc_now_100ns(), Some("sp-fast"));
     bus.cut(-2, utc_now_100ns(), Some("Blank"));
     tokio::time::sleep(Duration::from_millis(200)).await;

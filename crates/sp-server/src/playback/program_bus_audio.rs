@@ -8,7 +8,8 @@
 //! keeps the picture. The sources then commit `lead_slots` ahead
 //! (`pacer_commit.rs`), so a cut is placed `lead_slots` fewer slots after
 //! the newest stamp seen: a cut clicked in (B, B + 1) still lands on B + 2.
-//! Off (`ProgramCore::new`, the tests), nothing changes.
+//! Off (`ProgramCore::new`, the tests), nothing changes. #450: the core with
+//! the audio queue is the bus's SOUND core (`program_bus_sound.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,8 @@ use std::time::Duration;
 use sp_core::genlock::{interval_100ns, strict_next_boundary_100ns};
 
 use super::{
-    CUT_LEAD_SLOTS, PROGRAM_QUEUE_BOUND, ProgramBus, ProgramCore, ProgramJob, ProgramStatus,
+    BusState, CUT_LEAD_SLOTS, PROGRAM_QUEUE_BOUND, ProgramBus, ProgramCore, ProgramJob,
+    ProgramStatus,
 };
 use crate::playback::program_audio::{
     AudioAheadStatus, AudioJob, AudioLine, LineStatus, MarginWindow, take_audio,
@@ -38,6 +40,11 @@ pub(super) struct AudioAhead {
 }
 
 impl AudioAhead {
+    /// The sources commit `lead_slots` ahead.
+    pub(super) fn set_lead(&mut self, lead_slots: i64) {
+        self.lead_slots = lead_slots;
+    }
+
     /// How far (100 ns) the sources commit ahead.
     pub(super) fn lead_100ns(&self, fps: i64) -> i64 {
         self.lead_slots * interval_100ns(fps)
@@ -149,14 +156,14 @@ pub enum AudioTake {
     Stopped,
 }
 
-impl ProgramBus {
-    /// See [`ProgramCore::with_audio_ahead`].
-    pub fn with_audio_ahead(mut self, lead_slots: i64) -> Self {
-        let st = self.state.get_mut().unwrap_or_else(|p| p.into_inner());
-        st.core = std::mem::take(&mut st.core).with_audio_ahead(lead_slots);
-        self
+impl BusState {
+    /// The core whose audio the `program-audio` thread takes: the sound's.
+    fn audio_core(&mut self) -> &mut ProgramCore {
+        self.sound.as_mut().unwrap_or(&mut self.core)
     }
+}
 
+impl ProgramBus {
     /// The line of limited blocks between the audio thread and the sender.
     pub fn audio_line(&self) -> &Arc<AudioLine> {
         &self.line
@@ -173,9 +180,9 @@ impl ProgramBus {
         let st = self.lock();
         let (mut st, _) = self
             .audio_ready
-            .wait_timeout_while(st, wait, |s| s.core.audio_queued() == 0 && !s.stop)
+            .wait_timeout_while(st, wait, |s| s.audio_core().audio_queued() == 0 && !s.stop)
             .unwrap_or_else(|p| p.into_inner());
-        match st.core.take_audio() {
+        match st.audio_core().take_audio() {
             Some(job) => AudioTake::Job(job),
             None if st.stop => AudioTake::Stopped,
             None => AudioTake::Idle,

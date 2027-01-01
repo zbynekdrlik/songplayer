@@ -1486,7 +1486,7 @@ function maybeFail(kind, res) {
 app.post("/api/v1/playback/:id/play", (req, res) => {
   if (maybeFail("play", res)) return;
   const pid = Number(req.params.id);
-  const onAir = programState.source === pid;
+  const onAir = programState.source === pid || programState.sound === pid;
   if (onAir) playingOffAir.delete(pid);
   else playingOffAir.add(pid);
   broadcastPlaybackState(pid, onAir ? "Playing" : "WaitingForScene", "Playing");
@@ -3280,7 +3280,8 @@ app.post("/__mock/ndi-health-reset", (_req, res) => {
 // #209 program bus: mirrors the real `GET /api/v1/program` /
 // `POST /api/v1/program/cut` (404 for an unknown playlist). The mock applies a
 // cut at once (the real one lands on the boundary after next).
-let programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
+// `sound` (#450) is the held sound's source, null = it follows the picture.
+let programState = { source: 1, sound: null, previous: null, cuts: 0, transitions: 0, mixed: 0 };
 let programLastCut = null;
 // #215: the mock runs no program sender, so a spec can inject a running fade
 // window (`/__mock/program-transition-active`); cleared by
@@ -3330,6 +3331,9 @@ function programBody() {
   return {
     ndi_name: "SP-program",
     source: programState.source,
+    // #450: the source of the sound, and whether it was chosen apart.
+    sound_source: programState.sound ?? programState.source,
+    sound_held: programState.sound !== null,
     // #221 B4 step 6: SP-program's receiver expectation, as
     // `ndi_health_expect::program_degraded_reason` decides it for a POLLED
     // count (the mock has no unpolled state: its count is always a reading).
@@ -3820,7 +3824,19 @@ app.get("/api/v1/program", (_req, res) => {
   res.json({ ...programBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
-  const source = Number(req.body?.source);
+  // #450: `sound` = an id (held), null (follows the picture) or left out;
+  // `source` left out = the picture stays.
+  const { source: asked = null, sound } = req.body ?? {};
+  if (asked === null && sound === undefined) {
+    res.status(400).send("name a source or a sound");
+    return;
+  }
+  const source = asked === null ? programState.source : Number(asked);
+  const known = (id) => activePlaylists().some((p) => p.id === id);
+  if (sound !== undefined && sound !== null && !known(sound)) {
+    res.status(404).send("unknown playlist");
+    return;
+  }
   if (source === -3) {
     // #360: the screen share is a source only while a sharer is connected.
     if (!shareSession) {
@@ -3837,14 +3853,23 @@ app.post("/api/v1/program/cut", (req, res) => {
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
   // refused (409) and nothing changes.
-  const refusal = source === -2 || source === -3 ? null : cutRefusal(source);
+  const refusal =
+    (asked === null || source === -2 || source === -3 ? null : cutRefusal(source)) ??
+    (sound ? cutRefusal(sound) : null);
   if (refusal !== null) {
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
   }
+  // The server's `program_switch::held_after`.
+  const toPresentation = activePlaylists().find((p) => p.id === source)?.kind === "presentation";
+  const keeps = asked === null || toPresentation;
+  const held = sound !== undefined ? sound : keeps ? programState.sound : null;
+  programState = { ...programState, sound: held };
+  if (held !== null && playingOffAir.delete(held)) broadcastPlaybackState(held, "Playing", "Playing");
   if (programState.source !== source) {
     programState = {
       source,
+      sound: held,
       previous: programState.source,
       cuts: programState.cuts + 1,
       transitions: programState.transitions + 1,
@@ -3915,7 +3940,7 @@ app.get("/__mock/program-last-cut", (_req, res) => {
   res.json({ body: programLastCut });
 });
 app.post("/__mock/program-reset", (_req, res) => {
-  programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
+  programState = { source: 1, sound: null, previous: null, cuts: 0, transitions: 0, mixed: 0 };
   playingOffAir.clear();
   programLastCut = null;
   programActiveWindow = null;

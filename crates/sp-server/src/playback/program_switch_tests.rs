@@ -29,3 +29,24 @@ fn a_cut_takes_the_catalog_scene_or_names_why_it_is_refused() {
     assert!(Refusal::Inactive.message().contains("inactive"));
     assert!(Refusal::NoScene.message().contains("names no scene"));
 }
+
+/// #450: what is held after a switch. The owner's case, in any order: the
+/// sound of `ytfast` (7) under the photos.
+#[test]
+fn a_presentation_keeps_a_held_sound_and_any_other_source_ends_it() {
+    let ask = |source, sound| Ask { source, sound };
+    use AskSound::{ByRule, Follow, Hold};
+    for (ask, held, to_presentation, after) in [
+        (ask(Some(1322), ByRule), Some(7), true, Some(7)),
+        (ask(Some(1322), ByRule), None, true, None),
+        (ask(Some(4), ByRule), Some(7), false, None),
+        (ask(None, Hold(7)), None, false, Some(7)),
+        (ask(None, Hold(7)), Some(4), false, Some(7)),
+        (ask(None, Follow), Some(7), false, None),
+        (ask(None, ByRule), Some(7), false, Some(7)),
+        (ask(Some(1322), Follow), Some(7), true, None),
+        (ask(Some(PROGRAM_BLANK_ID), Hold(7)), None, false, Some(7)),
+    ] {
+        assert_eq!(held_after(ask, held, to_presentation), after, "{ask:?}");
+    }
+}

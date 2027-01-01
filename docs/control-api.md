@@ -29,7 +29,7 @@ LED wall).
 |---|---|
 | `GET /api/v1/playlists` | The playlists (the sources above). |
 | `GET /api/v1/program` | The program's full state (large; poll it rarely, use the socket below). |
-| `POST /api/v1/program/cut` | Body `{"source": <id>}`. Cuts the program to it with the transition set in SongPlayer's settings (fade or cut). 200 + the program state; 404 unknown or unavailable source; 409 refused, body `{"reason", "error"}` (`error` in Slovak, show it). |
+| `POST /api/v1/program/cut` | Body `{"source": <id>}`. Cuts the program to it with the transition set in SongPlayer's settings (fade or cut). 200 + the program state; 404 unknown or unavailable source; 409 refused, body `{"reason", "error"}` (`error` in Slovak, show it). `{"sound": <playlist id>}` puts only that playlist's sound on program and holds it: the picture stays, and a later cut to a presentation keeps the sound; a cut to any other source ends it. `{"sound": null}` gives the sound back to the picture. Both fields together switch both; neither is 400. |
 | `GET /api/v1/control/ws` | The program's state pushed (below). |
 | `POST /api/v1/playback/{playlist_id}/play` | Play the playlist (off program unless it is on program). |
 | `POST /api/v1/playback/{playlist_id}/pause` | Pause it. |
@@ -56,6 +56,8 @@ about 100 ms. Each frame is the WHOLE state, never a diff:
   "type": "program",
   "v": 1,
   "source": 1303,
+  "sound_source": 1303,
+  "sound_held": false,
   "fading": false,
   "cut_refused": [{"source": 7, "reason": "playlist_inactive"}],
   "on_air": {"playlist_id": 1303, "video_id": 879, "title": "O Come All Ye Faithful"}
@@ -63,6 +65,8 @@ about 100 ms. Each frame is the WHOLE state, never a diff:
 ```
 
 - `source`: the source on program; `null` before any cut.
+- `sound_source`: the source the sound comes from. `sound_held`: it was chosen
+  apart from the picture (a cut's `sound`), so light the scene's sound button.
 - `fading`: a transition is running.
 - `cut_refused`: the playlists a cut refuses now, re-read every 2 s; `null`
   while they cannot be read. Grey those buttons out.

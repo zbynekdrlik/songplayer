@@ -10,8 +10,11 @@
 //!   own black: always accepted. `{"source": -3}` (`PROGRAM_SHARE_ID`, #360) cuts to
 //!   the notebook screen share "Zdieľanie NB" — only while a sharer is
 //!   connected (`share.connected`), else `404`.
+//!   #450: `{"sound": <playlist_id>}` puts that playlist's SOUND alone on
+//!   program and holds it, `{"sound": null}` gives the sound back to the
+//!   picture; both answers name `sound_source` and `sound_held`.
 //!   #221 L4a: the cut goes through the ONE switch path
-//!   (`program_switch::switch_source`), under the bus's `switch_order`.
+//!   (`program_switch::switch_program`), under the bus's `switch_order`.
 //!   #221 B4 step 6: cg OBS is told nothing (the legacy mirror is deleted).
 //!   #221 ROZHODNUTÉ 6022247729: a playlist that is inactive or whose
 //!   catalog names no scene is refused with `409` + `{reason, error}` (every
@@ -82,7 +85,9 @@ use crate::playback::ndi_health_expect::program_degraded_reason;
 use crate::playback::program_bus::{ProgramBus, ProgramStatus};
 use crate::playback::program_item::ItemStatus;
 use crate::playback::program_max::{GpuStatus, MaxStatus};
-use crate::playback::program_switch::{RefusedSource, SourceError, refused_sources, switch_source};
+use crate::playback::program_switch::{
+    Ask, AskSound, RefusedSource, SourceError, refused_sources, switch_program,
+};
 use crate::playback::program_trace::TraceAnswer;
 use crate::playback::wallclock::utc_now_100ns;
 
@@ -90,8 +95,22 @@ use crate::playback::wallclock::utc_now_100ns;
 #[derive(Debug, Deserialize)]
 pub struct CutRequest {
     /// The playlist whose output goes on program, `-2` Blank or `-3` the
-    /// screen share.
-    pub source: i64,
+    /// screen share; left out, the picture stays.
+    #[serde(default)]
+    pub source: Option<i64>,
+    /// #450: the playlist whose sound alone goes on program and is held;
+    /// `null` = the sound follows the picture; left out, the rule
+    /// (`program_switch::held_after`).
+    #[serde(default, deserialize_with = "named")]
+    pub sound: Option<Option<i64>>,
+}
+
+/// A field that is there, `null` too, as `Some`.
+fn named<'de, D>(field: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(field).map(Some)
 }
 
 /// The `409` body of a refused cut (#221 ROZHODNUTÉ 6022247729): the reason
@@ -351,34 +370,57 @@ pub async fn post_spout_quiesce(
     (StatusCode::ACCEPTED, Json(answer))
 }
 
-/// `POST /api/v1/program/cut` — `200` + the new program state, `404` for an
-/// unknown source or a screen share nobody is connected to, `409`
-/// for a playlist that is inactive or whose catalog names no scene (#221
-/// ROZHODNUTÉ 6022247729), `500` when the playlists cannot be read or the
-/// selection cannot be persisted (then nothing is cut). #221 L4a: through
-/// the one switch path (`switch_source`).
+/// The refusal of a playlist that does not exist, `None` when it does.
+async fn unknown_playlist(state: &AppState, pid: i64) -> Option<Response> {
+    let exists = sqlx::query("SELECT id FROM playlists WHERE id = ?")
+        .bind(pid)
+        .fetch_optional(&state.pool)
+        .await;
+    match exists {
+        Ok(Some(_)) => None,
+        Ok(None) => Some((StatusCode::NOT_FOUND, "unknown playlist").into_response()),
+        Err(e) => Some((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()),
+    }
+}
+
+/// `POST /api/v1/program/cut` — `200` + the new program state, `400` for a
+/// body that names neither a source nor a sound, `404` for an unknown
+/// source or a screen share nobody is connected to, `409` for a playlist
+/// that is inactive or whose catalog names no scene (#221 ROZHODNUTÉ
+/// 6022247729), `500` when the playlists cannot be read or the selection
+/// cannot be persisted (then nothing is cut). #221 L4a: through the one
+/// switch path (`switch_program`).
 pub async fn post_program_cut(
     State(state): State<AppState>,
     Json(body): Json<CutRequest>,
 ) -> Response {
-    if body.source == PROGRAM_SHARE_ID {
+    let sound = match body.sound {
+        None => AskSound::ByRule,
+        Some(None) => AskSound::Follow,
+        Some(Some(pid)) => AskSound::Hold(pid),
+    };
+    let ask = Ask {
+        source: body.source,
+        sound,
+    };
+    let playlist = match ask.source {
+        None if sound == AskSound::ByRule => {
+            return (StatusCode::BAD_REQUEST, "name a source or a sound").into_response();
+        }
         // #360: only while a sharer is connected.
-        if !state.program_bus.share().status().is_source() {
+        Some(PROGRAM_SHARE_ID) if !state.program_bus.share().status().is_source() => {
             return (StatusCode::NOT_FOUND, "nobody shares a screen").into_response();
         }
-    } else if body.source != PROGRAM_BLANK_ID {
-        let exists = sqlx::query("SELECT id FROM playlists WHERE id = ?")
-            .bind(body.source)
-            .fetch_optional(&state.pool)
-            .await;
-        match exists {
-            Ok(Some(_)) => {}
-            Ok(None) => return (StatusCode::NOT_FOUND, "unknown playlist").into_response(),
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Some(PROGRAM_SHARE_ID | PROGRAM_BLANK_ID) => None,
+        source => source,
+    };
+    for pid in playlist.into_iter().chain(body.sound.flatten()) {
+        if let Some(refusal) = unknown_playlist(&state, pid).await {
+            return refusal;
         }
     }
     let bus = &state.program_bus;
-    let status = match switch_source(&state.pool, bus, body.source).await {
+    let status = match switch_program(&state.pool, bus, ask).await {
         Ok(status) => status,
         Err(SourceError::Refused(refusal)) => {
             let body = CutRefusedBody {
@@ -388,16 +430,10 @@ pub async fn post_program_cut(
             return (StatusCode::CONFLICT, Json(body)).into_response();
         }
         Err(SourceError::Store(e)) => {
-            warn!(%e, source = body.source, "program cut: nothing was cut");
+            warn!(%e, ?ask, "program cut: nothing was cut");
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
         }
     };
-    info!(
-        source = body.source,
-        previous = ?status.previous,
-        cut_boundary_100ns = ?status.cut_boundary_100ns,
-        "program cut"
-    );
     let refused = cut_refused(&state).await;
     let item = on_air_item(&state).await;
     Json(ProgramResponse::new(bus, status, refused, item)).into_response()
