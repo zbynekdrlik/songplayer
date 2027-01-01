@@ -1,6 +1,6 @@
 ---
 name: lyrics-eval
-description: Score a lyrics-alignment backend against the pinned fixture set in eval/lyrics/manifest.json. Claude orchestrates: picks fixtures, runs audio prep + backend on win-resolume, judges output, writes a report committed to the repo. Use when evaluating a new backend or re-running an existing one after a prompt tune.
+description: Score a lyrics-alignment backend against the pinned fixture set in eval/lyrics/manifest.json. Claude orchestrates: picks fixtures, runs audio prep + backend on songs-snv, judges output, writes a report committed to the repo. Use when evaluating a new backend or re-running an existing one after a prompt tune.
 user-invocable: true
 disable-model-invocation: true
 ---
@@ -29,7 +29,7 @@ is ONLY for the locked, optimized, tested production version AFTER a candidate
 wins the eval. Never propose a typed Rust backend registry or binary for eval.
 
 **Always audit prior work first.** Before proposing any backend:
-1. Venv probe on win-resolume: `Get-ChildItem 'C:\ProgramData\SongPlayer\cache\tools' -Directory` — any `*_venv` dir = already tried.
+1. Venv probe on songs-snv: `Get-ChildItem 'C:\ProgramData\SongPlayer\cache\tools' -Directory` — any `*_venv` dir = already tried.
 2. Script probe: `Get-ChildItem 'C:\ProgramData\SongPlayer'` — `*_test.py`, `run_*.py` = prior experiments.
 3. Log probe: `*.log` files = prior outcomes.
 4. Pipeline-version history in `.claude/rules-reference/claude-md-2026-12.md` ("Pipeline versioning") — every model that ever ran production is named.
@@ -59,7 +59,7 @@ clear it, never a reason to lead with the cheaper option. The user's standing
 directive: *"Hladame najlepsiu !!! nechcem to kazdy tyzden prerabat"* — a
 durable best-quality choice beats a cheap one that needs re-litigating.
 
-**Local/self-hosted is ALLOWED on win-resolume, which already runs local models.**
+**Local/self-hosted is ALLOWED on songs-snv, which already runs local models.**
 Existing venvs at `C:\ProgramData\SongPlayer\cache\tools\`: `lyrics_venv`,
 `mtl_aligner_venv`, plus an
 `hf_models` HuggingFace cache. Reuse a proven torch/CUDA stack from there rather
@@ -77,15 +77,15 @@ Never propose "offset constants" to patch broken timing.
 ## Phase 0 — Preconditions
 
 1. **Event status is user-authoritative.** Ask the user whether a live event
-   is currently running on win-resolume. Never infer from OBS scene state. If
+   is currently running on songs-snv. Never infer from OBS scene state. If
    an event is running → STOP and report. Per
    `feedback_event_status_user_authoritative.md` +
    `feedback_winresolume_is_shared_event_machine.md`.
-2. **win-resolume reachable.** `mcp__win-resolume__Ping` returns success. If
+2. **songs-snv reachable.** `mcp__fleet__Call(win-songs-snv, Ping)` returns success. If
    not → STOP and report.
-3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.21:8920/api/v1/status` returns 200.
+3. **SongPlayer HTTP API reachable.** `curl -m 5 http://10.77.9.26:8920/api/v1/status` returns 200.
 4. **Backend API key set** in the environment where the backend wrapper will
-   run (typically win-resolume; the dev host for cross-checks):
+   run (typically songs-snv; the dev host for cross-checks):
 
    | Backend | Required env var |
    |---|---|
@@ -94,7 +94,7 @@ Never propose "offset constants" to patch broken timing.
 
    Only the chosen backend's key is required. Missing → STOP and ask the
    user. Production keys are stored in the SongPlayer settings DB on
-   win-resolume; on dev they live in the shell environment.
+   songs-snv; on dev they live in the shell environment.
 
 ## Phase 1 — Configure the run
 
@@ -127,16 +127,16 @@ at the end.
 
 For each selected fixture, in manifest order:
 
-1. **Audio prep.** On win-resolume:
+1. **Audio prep.** On songs-snv:
    ```
-   mcp__win-resolume__Shell:
+   mcp__fleet__Call(win-songs-snv, Shell):
        python <repo>\eval\lyrics\audio_prep.py --video-id <id>
    ```
    Captures the printed WAV path. If exit code is non-zero, report the failure
    and ask the user whether to skip this fixture or stop the run.
-2. **Backend call.** On win-resolume:
+2. **Backend call.** On songs-snv:
    ```
-   mcp__win-resolume__Shell:
+   mcp__fleet__Call(win-songs-snv, Shell):
        python <repo>\eval\lyrics\backends\<backend_id_with_hyphens_to_underscores>.py \
            --wav <wav_path> \
            --out C:\ProgramData\SongPlayer\eval-cache\<id>_result.json
@@ -216,7 +216,7 @@ If any fail → fix and re-commit. Never push a broken eval/.
 
 ## Iron rules
 
-- **Win-resolume idle gate.** Live event running → STOP. Always.
+- **songs-snv idle gate.** Live event running → STOP. Always.
 - **Free hands on prompts, not on schemas.** Claude may edit
   `backends/<id>.py` mid-run to tune prompts. Claude may NOT change the
   output JSON shape, the manifest schema, the report schema, or the judgment
@@ -227,7 +227,7 @@ If any fail → fix and re-commit. Never push a broken eval/.
   `reasoning`. Do not invent a fake score.
 - **No catalog reprocess from this skill.** The skill does NOT trigger
   reprocess of any production songs. It runs only against the manifest
-  fixtures on win-resolume's eval-cache. Production songs are untouched.
+  fixtures on songs-snv's eval-cache. Production songs are untouched.
 - **No pipeline-version bump from this skill.** Per
   `feedback_no_bump_until_proven.md`.
 - **No backend promotion without user approval.** Per

@@ -139,12 +139,12 @@ def jobs(**over):
         "Build WASM (trunk)": {"conclusion": "success", "runner_id": 9},
         "Version Check": {"conclusion": "skipped", "runner_id": 0},
         "Mutation Testing (0/4)": {"conclusion": "success", "runner_id": 10},
-        "Deploy to win-resolume": {
+        "Deploy to songs-snv": {
             "conclusion": "cancelled",
             "runner_id": 0,
             "steps": [],
         },
-        "E2E Tests (win-resolume)": {"conclusion": "skipped", "runner_id": 0},
+        "E2E Tests (songs-snv)": {"conclusion": "skipped", "runner_id": 0},
     }
     for name, change in over.pop("change", {}).items():
         if change is None:
@@ -167,9 +167,9 @@ def away(**over):
 
 def test_snv_away_takes_a_dev_run_that_misses_only_the_snv_jobs():
     assert pick_snv_away(away(), jobs(), REPO) == (37600000001, SHA)
-    e2e = {"E2E Tests (win-resolume)": {"conclusion": "cancelled"}}
+    e2e = {"E2E Tests (songs-snv)": {"conclusion": "cancelled"}}
     assert pick_snv_away(away(), jobs(change=e2e), REPO) == (37600000001, SHA)
-    none = {"E2E Tests (win-resolume)": None}
+    none = {"E2E Tests (songs-snv)": None}
     assert pick_snv_away(away(), jobs(change=none), REPO) == (37600000001, SHA)
 
 
@@ -206,13 +206,13 @@ def test_snv_away_still_checks_the_run_itself(over, reason):
         ("Mutation Testing (0/4)", {"conclusion": "cancelled"}),
         ("Version Check", {"conclusion": None}),
         # A runner took the SNV deploy: a result on resolume-snv, not absence.
-        ("Deploy to win-resolume", {"runner_id": 3}),
-        ("Deploy to win-resolume", {"steps": [{"name": "Set up job"}]}),
-        ("Deploy to win-resolume", {"conclusion": "failure"}),
-        ("Deploy to win-resolume", {"conclusion": "skipped"}),
-        ("Deploy to win-resolume", None),
-        ("E2E Tests (win-resolume)", {"conclusion": "failure"}),
-        ("E2E Tests (win-resolume)", {"conclusion": "cancelled", "runner_id": 3}),
+        ("Deploy to songs-snv", {"runner_id": 3}),
+        ("Deploy to songs-snv", {"steps": [{"name": "Set up job"}]}),
+        ("Deploy to songs-snv", {"conclusion": "failure"}),
+        ("Deploy to songs-snv", {"conclusion": "skipped"}),
+        ("Deploy to songs-snv", None),
+        ("E2E Tests (songs-snv)", {"conclusion": "failure"}),
+        ("E2E Tests (songs-snv)", {"conclusion": "cancelled", "runner_id": 3}),
     ],
 )
 def test_snv_away_refuses_any_other_gap(name, change):
@@ -229,7 +229,7 @@ def test_snv_away_takes_a_first_attempt_only(attempt):
 
 def test_snv_away_takes_both_unserved_runner_ids():
     for unserved in (0, None):
-        change = {"Deploy to win-resolume": {"runner_id": unserved}}
+        change = {"Deploy to songs-snv": {"runner_id": unserved}}
         picked = pick_snv_away(away(), jobs(change=change), REPO)
         assert picked == (37600000001, SHA)
 
@@ -239,15 +239,15 @@ def test_snv_away_needs_the_proof_that_no_runner_took_the_deploy(field):
     pages = jobs()
     for page in pages:
         for job in page["jobs"]:
-            if job["name"] == "Deploy to win-resolume":
+            if job["name"] == "Deploy to songs-snv":
                 del job[field]
-    with pytest.raises(Refused, match="'Deploy to win-resolume'"):
+    with pytest.raises(Refused, match="'Deploy to songs-snv'"):
         pick_snv_away(away(), pages, REPO)
 
 
 def test_snv_away_refuses_an_e2e_with_steps():
-    change = {"E2E Tests (win-resolume)": {"steps": [{"name": "Set up job"}]}}
-    with pytest.raises(Refused, match=re.escape("'E2E Tests (win-resolume)'")):
+    change = {"E2E Tests (songs-snv)": {"steps": [{"name": "Set up job"}]}}
+    with pytest.raises(Refused, match=re.escape("'E2E Tests (songs-snv)'")):
         pick_snv_away(away(), jobs(change=change), REPO)
 
 

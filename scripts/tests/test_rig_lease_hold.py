@@ -1,4 +1,4 @@
-"""#314: the rig-lease HOLD of SongPlayer's resolume-snv jobs (scripts/rig_lease_hold.py).
+"""#314: the rig-lease HOLD of SongPlayer's songs-snv jobs (scripts/rig_lease_hold.py).
 
 The acquire's wait / outage / refusal rules on a fake clock, the heartbeat
 and the release, and every subcommand end to end over a real local HTTP
@@ -38,10 +38,10 @@ BODY = {
     "repo": "zbynekdrlik/songplayer",
     "run_id": "43227731000",
     "run_url": "https://github.com/zbynekdrlik/songplayer/actions/runs/43227731000",
-    "job": "Deploy to win-resolume",
+    "job": "Deploy to songs-snv",
     "max_hold_s": 900,
-    "reason": "SongPlayer deploy to resolume-snv (run 43227731000)",
-    "resources": "resolume-snv",
+    "reason": "SongPlayer deploy to songs-snv (run 43227731000)",
+    "resources": "songs-snv",
 }
 HELD = (
     409,
@@ -360,7 +360,7 @@ def acquire_args(url, state_file, *extra):
         "--job",
         BODY["job"],
         "--resources",
-        "resolume-snv",
+        "songs-snv",
         "--max-hold-s",
         str(BODY["max_hold_s"]),
         "--reason",
@@ -662,7 +662,7 @@ def test_each_job_declares_a_real_hold_and_a_reason_naming_it():
         assert 60 <= int(hold) <= CEILING_S, job
         reason = re.search(r'--reason "([^"]+)"', step)
         assert reason, job
-        assert word in reason.group(1) and "resolume-snv" in reason.group(1), job
+        assert word in reason.group(1) and "songs-snv" in reason.group(1), job
         assert "github.run_id" in reason.group(1), job
         # review of fefb0200: the detached heartbeat ends shortly after the
         # declared hold, so no beater outlives it by hours - but beats past it

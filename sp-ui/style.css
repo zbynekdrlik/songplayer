@@ -270,6 +270,27 @@ body {
 .program-group:first-child .program-group-label { margin-left: 0; }
 .program-cut { height: 30px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
 .program-scroll .program-cut { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* #450: a scene and its sound icon are one piece. The icon is lit softly
+   while its sound goes with its own picture, red while it is held alone. */
+.program-pair { display: inline-flex; flex: none; max-width: 100%; }
+.program-pair .program-cut { flex: 0 1 auto; min-width: 0; padding: 0 6px; font-size: 12px; border-radius: var(--radius) 0 0 var(--radius); }
+.program-sound {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 22px; /* 16 sources fit in two rows, also with a wide font */
+    height: 30px;
+    padding: 0;
+    border-left: 0;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    color: var(--text-faint);
+}
+.program-sound.sound-follows { color: var(--text); }
+.program-sound.sound-held, .program-sound.sound-held:hover:not(:disabled) {
+    background: var(--error);
+    border-color: var(--error);
+    color: #fff;
+}
 /* #245: Blank, SongPlayer's own black, in its own place: always in reach,
    never moved by a source that comes or goes. */
 .program-cut-blank { height: auto; border-style: dashed; border-color: var(--text-dim); }
@@ -314,6 +335,8 @@ body {
         scrollbar-width: none;
     }
     .program-cut { height: 44px; padding: 0 14px; font-size: 14px; }
+    .program-pair .program-cut { padding: 0 14px; font-size: 14px; }
+    .program-sound { width: 44px; height: 44px; }
 }
 
 /* ---- Content ---- */

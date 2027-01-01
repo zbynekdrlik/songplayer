@@ -410,6 +410,57 @@ async fn a_paused_playlist_stays_paused_through_cuts_that_did_not_press_it() {
     assert_eq!(state(&engine, OUT), PlayState::WaitingForScene);
 }
 
+/// #450: the sound alone switched to IN: IN plays on program beside OUT,
+/// which is not pressed (paused, it stays paused) and still owns the wall;
+/// a repeated press of the sound re-kicks IN; the sound given back, IN goes.
+#[tokio::test]
+async fn a_held_sound_plays_beside_the_picture_and_never_owns_the_wall() {
+    use crate::playback::program_bus::Change;
+    let sound = |sound| Change {
+        picture: None,
+        sound,
+    };
+    let bus = Arc::new(ProgramBus::new());
+    bus.select_initial(OUT, None);
+    let mut a = authority(&bus);
+    assert_eq!(next(&mut a.events, 1).await, [(OUT, true)]);
+    for _ in 0..2 {
+        bus.change(sound(Some(IN)), utc_now_100ns());
+        assert_eq!(next(&mut a.events, 1).await, [(IN, true)], "IN alone");
+        nothing_more(&mut a.events).await;
+        assert_eq!(members(&a.diffed, &[OUT, IN]), [true, true]);
+        assert_eq!(a.diffed.owner(), Some(OUT));
+        assert!(!a.diffed.may_write_wall(IN));
+    }
+    bus.change(sound(None), utc_now_100ns());
+    assert_eq!(next(&mut a.events, 1).await, [(IN, false)]);
+    nothing_more(&mut a.events).await;
+}
+
+/// #450 + #414: the point the program played at belongs to the picture's
+/// playlist; the ON of a held sound that comes first does not use it up.
+#[tokio::test]
+async fn the_on_of_a_held_sound_leaves_the_claim_of_a_crash_to_the_picture() {
+    let mut engine = engine().await;
+    let point = crate::playback::playing_point::PlayingPoint {
+        playlist_id: OUT,
+        video_id: SONG,
+        item: None,
+        position_ms: 60_000,
+        paused: true,
+        held_end: false,
+        ended: false,
+    };
+    engine.claim = Some(crate::playback::playing_point::Claim::PlayOn(point));
+    engine.on_air.publish([IN, OUT].into(), Some(OUT));
+    let on = || PipelineEvent::OnProgram(true);
+    engine.handle_pipeline_event(IN, on()).await;
+    assert_eq!(state(&engine, IN), PlayState::Playing { video_id: 44 });
+    assert!(engine.claim.is_some(), "still the picture's");
+    engine.handle_pipeline_event(OUT, on()).await;
+    assert!(engine.claim.is_none(), "used by the picture's ON");
+}
+
 /// Let the authority task run, then apply every `OnProgram` it queued (the
 /// engine loop's job); the stub pipelines' own events are skipped.
 async fn pump(engine: &mut PlaybackEngine) {

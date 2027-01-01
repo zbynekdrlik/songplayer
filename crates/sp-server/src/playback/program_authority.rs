@@ -146,7 +146,7 @@ pub async fn run_program_authority(
         let program = on_air.borrow_and_update().clone();
         // A new publication is a cut (a press, a dashboard cut, the startup
         // selection): its source is re-kicked.
-        let cut_to = program.source.filter(|_| program.seq != seen_seq);
+        let cut_to = program.cut_to().filter(|_| program.seq != seen_seq);
         seen_seq = program.seq;
         let current = on_air_set(&program);
         let owner = wall_owner(&program);
@@ -200,8 +200,14 @@ impl PlaybackEngine {
     /// while it is not. An ON for a playlist with no pipeline creates the
     /// pipeline, which then goes on program (`ensure_pipeline_for_playlist`).
     pub(super) async fn on_program(&mut self, playlist_id: i64, on: bool) {
-        // #414: only the first ON plays on, also when it came too late.
-        let claim = if on { self.claim.take() } else { None };
+        // #414: only the first ON plays on, also when it came too late. #450:
+        // the ON of a sound held beside another picture is not that one.
+        let picture = self.on_air.owner().is_none_or(|owner| owner == playlist_id);
+        let claim = if on && picture {
+            self.claim.take()
+        } else {
+            None
+        };
         if self.on_air_contains(playlist_id) != on {
             debug!(
                 playlist_id,

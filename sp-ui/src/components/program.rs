@@ -9,6 +9,10 @@
 //! one rule: red (`cut-on`) while the program's source IS the button's
 //! source, neutral otherwise. A source the server refuses is disabled with
 //! the reason as its tooltip.
+//!
+//! #450: [`SoundButton`] is the sound icon beside a scene's cut: one click
+//! puts only that scene's SOUND on program and the picture stays; a click on
+//! the held one gives the sound back to the picture's scene.
 
 use futures::future::{Either, select};
 use leptos::prelude::*;
@@ -41,6 +45,12 @@ pub struct ProgramState {
     /// carries its standby black).
     #[serde(default)]
     pub source: Option<i64>,
+    /// #450: the source the sound comes from.
+    #[serde(default)]
+    pub sound_source: Option<i64>,
+    /// #450: the sound was chosen apart from the picture.
+    #[serde(default)]
+    pub sound_held: bool,
     /// #360: the screen share's state.
     #[serde(default)]
     pub share: ProgramShare,
@@ -64,7 +74,31 @@ pub struct CutRefused {
     pub reason: String,
 }
 
+/// #450: what a scene's sound does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneSound {
+    /// Not on program.
+    Off,
+    /// On program with its own picture.
+    Follows,
+    /// On program by its sound icon, whatever the picture is.
+    Held,
+}
+
 impl ProgramState {
+    /// #450: the held sound's source.
+    pub fn held_sound(&self) -> Option<i64> {
+        self.sound_source.filter(|_| self.sound_held)
+    }
+
+    fn scene_sound(&self, id: i64) -> SceneSound {
+        match self.sound_source {
+            Some(source) if source == id && self.sound_held => SceneSound::Held,
+            Some(source) if source == id => SceneSound::Follows,
+            _ => SceneSound::Off,
+        }
+    }
+
     /// Why the server refuses a cut to playlist `pid` now, `None` when it
     /// does not.
     fn refusal(&self, pid: i64) -> Option<&str> {
@@ -158,11 +192,10 @@ pub fn source_name(source: Option<i64>, playlists: &[sp_core::models::Playlist])
 }
 
 /// The ONE program cut (`POST /api/v1/program/cut`), asked by
-/// [`Program::cut`]: the new program state, or the operator's Slovak line —
+/// [`Program::cut`] and [`Program::sound`]: the new program state, or the operator's Slovak line —
 /// "Strih odmietnutý: <why>" for a 409 (the reason code in Slovak), "Strih
 /// zlyhal: <error>" for anything else.
-async fn cut_source(id: i64) -> Result<ProgramState, String> {
-    let body = serde_json::json!({ "source": id });
+async fn post_cut(body: serde_json::Value) -> Result<ProgramState, String> {
     let path = "/api/v1/program/cut";
     match crate::api::post_json_status::<_, ProgramState>(path, &body).await {
         Ok(state) => Ok(state),
@@ -269,14 +302,24 @@ impl Program {
         self.turn.get_value()
     }
 
-    /// Cut the program to `source`, at once. Only the newest cut's answer is
-    /// shown.
+    /// Cut the program to `source`, at once.
     pub fn cut(self, source: i64) {
+        self.ask(serde_json::json!({ "source": source }));
+    }
+
+    /// #450: put the sound of `source` alone on program; `None` = the sound
+    /// follows the picture again.
+    pub fn sound(self, source: Option<i64>) {
+        self.ask(serde_json::json!({ "sound": source }));
+    }
+
+    /// Only the newest cut's answer is shown.
+    fn ask(self, body: serde_json::Value) {
         let mine = self.next_turn();
         // An older cut's refusal must not read as this one's.
         self.error.set(None);
         spawn_local(async move {
-            let answer = cut_source(source).await;
+            let answer = post_cut(body).await;
             if self.turn.get_value() != mine {
                 return;
             }
@@ -297,6 +340,78 @@ impl Program {
     }
 }
 
+/// Why the server refuses `source` now.
+fn refusal_of(program: Program, source: Signal<i64>) -> Memo<Option<String>> {
+    Memo::new(move |_| {
+        let id = source.get();
+        program
+            .state
+            .with(|s| s.as_ref().and_then(|s| s.refusal(id)).map(str::to_string))
+    })
+}
+
+/// A button clicked with the mouse or a finger gives the focus back: the bar
+/// stays on every page, and a later Space (pause, scroll) would cut again.
+fn give_focus_back(ev: &leptos::ev::MouseEvent) {
+    if ev.detail() > 0
+        && let Some(button) = ev
+            .current_target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        let _ = button.blur();
+    }
+}
+
+/// #450: the sound icon of the scene `source`: a click puts only its sound on
+/// program, a click on the held one gives the sound back to the picture.
+/// `aria-pressed` = held; the sound that only follows its own picture is lit
+/// softly.
+#[component]
+pub fn SoundButton(source: i64, name: String) -> impl IntoView {
+    let program = expect_context::<Program>();
+    let sound = Memo::new(move |_| {
+        program.state.with(|s| {
+            s.as_ref()
+                .map_or(SceneSound::Off, |s| s.scene_sound(source))
+        })
+    });
+    let held = move || sound.get() == SceneSound::Held;
+    let refusal = refusal_of(program, Signal::stored(source));
+    let tooltip = move || match (refusal.get(), sound.get()) {
+        (Some(why), _) => cut_button_title(Some(&why)).to_string(),
+        (None, SceneSound::Held) => "Zvuk hrá samostatne — klik ho vráti k obrazu".to_string(),
+        (None, _) => "Iba zvuk na program — obraz ostane".to_string(),
+    };
+    let click = move |ev: leptos::ev::MouseEvent| {
+        let now = sound.get_untracked();
+        program.sound((now != SceneSound::Held).then_some(source));
+        give_focus_back(&ev);
+    };
+    view! {
+        <button
+            type="button"
+            class="cut-btn program-sound"
+            class:sound-follows=move || sound.get() == SceneSound::Follows
+            class:sound-held=held
+            data-testid="program-sound"
+            data-playlist-id=source.to_string()
+            aria-label=format!("Iba zvuk: {name}")
+            aria-pressed=move || held().to_string()
+            prop:disabled=move || refusal.with(Option::is_some)
+            title=tooltip
+            on:click=click
+            on:keydown=move |ev| if ev.repeat() && ev.key() == "Enter" { ev.prevent_default() }
+            on:keyup=move |ev| if ev.key() == " " { ev.prevent_default() }
+        >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path fill="currentColor" d="M1 5.5h3L8 2v12L4 10.5H1z"/>
+                <path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+                    d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9"/>
+            </svg>
+        </button>
+    }
+}
+
 /// A button that cuts the program to `source` on one click. Red only while
 /// `source` is on program (`cut-on`, `aria-pressed`); disabled with the
 /// reason while the server refuses it.
@@ -313,27 +428,14 @@ pub fn CutButton(
 ) -> impl IntoView {
     let program = expect_context::<Program>();
     let on = Memo::new(move |_| program.source.get() == Some(source.get()));
-    let refusal = Memo::new(move |_| {
-        let id = source.get();
-        program
-            .state
-            .with(|s| s.as_ref().and_then(|s| s.refusal(id)).map(str::to_string))
-    });
+    let refusal = refusal_of(program, source);
     let tooltip = move || match (refusal.get(), title) {
         (None, Some(title)) => title.get(),
         (why, _) => cut_button_title(why.as_deref()).to_string(),
     };
-    // A button clicked with the mouse or a finger gives the focus back: the bar
-    // stays on every page, and a later Space (pause, scroll) would cut again.
     let click = move |ev: leptos::ev::MouseEvent| {
         program.cut(source.get_untracked());
-        if ev.detail() > 0
-            && let Some(button) = ev
-                .current_target()
-                .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-        {
-            let _ = button.blur();
-        }
+        give_focus_back(&ev);
     };
     view! {
         <button

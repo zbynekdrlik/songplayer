@@ -113,6 +113,9 @@ pub const WINDOWS_UPDATE_AU: &str = r"SOFTWARE\Policies\Microsoft\Windows\Window
 pub const WINDOWS_STORE: &str = r"SOFTWARE\Policies\Microsoft\WindowsStore";
 /// #333: `AutoDownload` 2 = the Store updates no app by itself.
 pub const STORE_AUTO_DOWNLOAD_OFF: u32 = 2;
+/// MMCSS's service, and the `Start` of a disabled one.
+pub const MMCSS_SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\MMCSS";
+pub const SERVICE_DISABLED: u32 = 4;
 /// MMCSS's system profile.
 pub const MMCSS_PROFILE: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
@@ -501,6 +504,7 @@ fn text_reading(value: RegValue, what: &str, errors: &mut Vec<String>) -> Readin
 /// MMCSS's system profile and Pro Audio task.
 pub fn mmcss(reg: &dyn RegistryRead, errors: &mut Vec<String>) -> MmcssFacts {
     MmcssFacts {
+        service_off: reg.value(MMCSS_SERVICE, "Start") == RegValue::Dword(SERVICE_DISABLED),
         system_responsiveness: dword_reading(
             reg.value(MMCSS_PROFILE, "SystemResponsiveness"),
             "MMCSS's SystemResponsiveness",

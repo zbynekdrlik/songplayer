@@ -10,7 +10,8 @@ use sqlx::SqlitePool;
 
 use super::*;
 use crate::playback::program_bus::{
-    ProgramBus, SETTING_PROGRAM_SOURCE, persist_and_cut, restore_selected_source,
+    ProgramBus, SETTING_PROGRAM_SOURCE, persist_and_change, persist_and_cut,
+    restore_selected_source,
 };
 use crate::playback::wallclock::utc_now_100ns;
 
@@ -19,7 +20,71 @@ fn on_air(seq: u64, source: Option<i64>, scene: Option<&str>) -> OnAir {
         seq,
         source,
         scene: scene.map(str::to_string),
+        ..OnAir::default()
     }
+}
+
+/// #450: the held sound's playlist is on air beside the picture's, which
+/// alone owns the wall; under Blank it is there alone, with no owner.
+#[test]
+fn a_held_sound_is_on_air_and_never_owns_the_wall() {
+    let photos = OnAir {
+        sound: Some(7),
+        ..on_air(2, Some(1322), Some("sp-photos"))
+    };
+    assert_eq!(on_air_set(&photos), set(&[7, 1322]));
+    assert_eq!(wall_owner(&photos), Some(1322));
+    let black = OnAir {
+        sound: Some(7),
+        ..on_air(3, Some(PROGRAM_BLANK_ID), None)
+    };
+    assert_eq!(on_air_set(&black), set(&[7]));
+    assert_eq!(wall_owner(&black), None);
+}
+
+/// #450: a start restores the held sound; one that can no longer go on
+/// program is dropped.
+#[tokio::test]
+async fn the_restore_brings_the_held_sound_back_while_its_playlist_can_play() {
+    let pool = pool().await;
+    add_playlist(&pool, 5, "SP-photos").await;
+    add_playlist(&pool, 7, "SP-fast").await;
+    let restored = || async {
+        let bus = ProgramBus::new();
+        assert_eq!(restore_selected_source(&pool, &bus).await, Some(5));
+        bus.on_air_now().sound
+    };
+    let bus = ProgramBus::new();
+    let change = Change {
+        picture: Some((5, None)),
+        sound: Some(7),
+    };
+    persist_and_change(&pool, &bus, change).await.unwrap();
+    assert_eq!(restored().await, Some(7));
+    sqlx::query("UPDATE playlists SET is_active = 0 WHERE id = 7")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(restored().await, None, "an inactive playlist");
+    sqlx::query("UPDATE playlists SET is_active = 1 WHERE id = 7")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for bad in ["-2", "0", "x"] {
+        let setting = crate::playback::program_bus::SETTING_PROGRAM_SOUND;
+        crate::db::models::set_setting(&pool, setting, bad)
+            .await
+            .unwrap();
+        assert_eq!(restored().await, None, "{bad}");
+    }
+    let change = Change {
+        picture: None,
+        sound: Some(7),
+    };
+    persist_and_change(&pool, &bus, change).await.unwrap();
+    assert_eq!(restored().await, Some(7), "the picture stays persisted");
+    persist_and_cut(&pool, &bus, 5, None).await.unwrap();
+    assert_eq!(restored().await, None, "an ordinary cut ends it");
 }
 
 #[test]
@@ -57,11 +122,15 @@ fn the_resolver_names_the_scene_else_the_share_else_nothing() {
 
 #[test]
 fn every_publication_counts_up_and_carries_the_source_and_the_scene() {
-    let first = OnAir::default().next(7, Some("sp-fast"));
+    let cut = |source, scene: Option<&str>| Change {
+        picture: Some((source, scene.map(str::to_string))),
+        sound: None,
+    };
+    let first = OnAir::default().after(cut(7, Some("sp-fast")));
     assert_eq!(first, on_air(1, Some(7), Some("sp-fast")));
-    let second = first.next(PROGRAM_SHARE_ID, None);
+    let second = first.after(cut(PROGRAM_SHARE_ID, None));
     assert_eq!(second, on_air(2, Some(PROGRAM_SHARE_ID), None));
-    assert_eq!(second.next(7, Some("sp-fast")).seq, 3);
+    assert_eq!(second.after(cut(7, Some("sp-fast"))).seq, 3);
 }
 
 #[test]

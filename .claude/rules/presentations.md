@@ -391,5 +391,10 @@ The full text of this rule is in `.claude/rules-reference/presentations.md`, whi
   PCM only); without a source it is that sound over black. A port has ONE
   socket for all its items: a paused item keeps its place there, and a socket
   of its own would leave the item on program silent.
+- With `dante` (#449) its sound is what arrives on the Dante device's receive
+  channels `MUSIC L` / `MUSIC R` (`playback/dante_in.rs`): dstack's Windows
+  output "Speakers (dsend)", or whatever dcontroller patches there. Never rename
+  them or the TX `01` / `02`: the patches go by name. An unpatched channel gives
+  zeros, so "neprichádza" is read from the channel's status, not from its sound.
 - `LiveNdi` is one per Play and is held by `NdiHealthRegistry::set_ndi_item`;
   an edit reaches it through the PUT handler at once.

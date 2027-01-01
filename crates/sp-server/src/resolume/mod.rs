@@ -5,6 +5,7 @@ pub mod handlers;
 pub mod sp_clip_store;
 pub mod sp_clips;
 pub(crate) mod title_state;
+pub mod wall_text; // #451
 
 use std::collections::HashMap;
 
@@ -102,6 +103,8 @@ pub struct ResolumeRegistry {
     hosts: HashMap<i64, mpsc::Sender<ResolumeCommand>>,
     recovery_tx: broadcast::Sender<RecoveryEvent>,
     health_rxs: HashMap<String, watch::Receiver<HostHealthSnapshot>>,
+    /// #451: the words on the wall now (`wall_text.rs`).
+    wall_text: watch::Sender<wall_text::WallText>,
 }
 
 impl ResolumeRegistry {
@@ -111,6 +114,7 @@ impl ResolumeRegistry {
             hosts: HashMap::new(),
             recovery_tx,
             health_rxs: HashMap::new(),
+            wall_text: watch::Sender::default(),
         }
     }
 

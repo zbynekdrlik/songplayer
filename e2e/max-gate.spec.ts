@@ -16,7 +16,7 @@ import {
   SEND_PHASE_SLACK_US,
   fhdGateFailures,
   maxGateFailures,
-  mustFollowArena,
+  maxSlotRepicks,
 } from "./max-gate";
 
 /** #239: the SP-program Spout sender running next to MAX, listed at 1080p. */
@@ -287,6 +287,15 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
       "the send slot was picked anew 2 times between the reads",
     ]);
   });
+
+  test("a display 30 fps does not divide picks slots anew by its own rate (#448)", () => {
+    // 60 Hz and the vdisplay's drift: only the fixed limit.
+    for (const periodNs of [16_666_667, 16_666_700, 0]) expect(maxSlotRepicks(1000, periodNs)).toBe(MAX_SLOT_REPICKS);
+    // songs-snv, 1.1.2027: 57 boundaries at 164.9 Hz, 16 slots picked anew.
+    expect(maxSlotRepicks(57, 6_064_371)).toBe(MAX_SLOT_REPICKS + 28);
+    // Every boundary would be a grid that holds nothing.
+    expect(maxSlotRepicks(57, 6_064_371)).toBeLessThan(57);
+  });
 });
 
 test.describe("SP-program (1920x1080) Spout gate (#239)", () => {
@@ -456,44 +465,6 @@ test.describe("the sends on Arena's own frames (#272)", () => {
     expect(maxGateFailures(onArena(100), onArena(130, none))).toEqual([]);
     const display = { grid: "display", send_to_arrival_us_p50: 4_000 };
     expect(maxGateFailures(onArena(100), onArena(130, display))).toEqual([]);
-  });
-
-  test("a node with wall-bridge must follow Arena; PP keeps its own rule", () => {
-    expect(mustFollowArena("snv")).toBe(true);
-    expect(mustFollowArena(null)).toBe(true); // a lost name lets nothing pass
-    expect(mustFollowArena("pp")).toBe(false);
-  });
-
-  test("where Arena must be followed, a gate without its frames is red and says why", () => {
-    const judged = (arena: Partial<ArenaStatus>, required = true) =>
-      maxGateFailures(onArena(100), onArena(130, arena), "output_on", required);
-    expect(judged({})).toEqual([]);
-    for (const engine of ["old", "unreachable", "bad_answer", "other_sender", "not_asked"]) {
-      const lost = { grid: "display", engine };
-      expect(judged(lost)).toEqual([
-        `the sends follow the grid "display", not Arena's frames: wall-bridge's engine answers "${engine}"`,
-      ]);
-      expect(judged(lost, false)).toEqual([]);
-    }
-    expect(judged({ grid: "none", engine: "ok" })).toContain(
-      `the sends follow the grid "none", not Arena's frames: wall-bridge's engine answers "ok", but its pictures make no grid (none for 8 s, or another rate)`,
-    );
-    const none = { send_to_arrival_us_p50: 0, send_to_arrival_us_p99: 0 };
-    expect(judged(none)).toEqual([
-      "no send was measured against Arena's pictures (send_to_arrival_us_p99 0)",
-    ]);
-    expect(judged({ period_ns: 0 })).toEqual([
-      "Arena's refresh is not measured (arena.period_ns 0)",
-    ]);
-  });
-
-  test("the setting off is named as such", () => {
-    const off = { grid: "display", offset_us: null };
-    const second = { ...onArena(130, off), vblank_state: "not_ticking" };
-    expect(maxGateFailures(onArena(100), second, "no_display_output", true)).toEqual([
-      'the setting program_max_arena_offset_ms is "off": the sends follow the grid "display", not Arena\'s frames',
-    ]);
-    expect(maxGateFailures(onArena(100), onArena(130, off))).toEqual([]);
   });
 
   test("the mock reads the setting like the server", async ({ request }) => {

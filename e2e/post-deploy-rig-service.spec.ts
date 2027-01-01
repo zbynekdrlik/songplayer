@@ -23,7 +23,7 @@ import {
 } from "./rig-service-gate";
 
 /** SNV's rig name while Nastavenia names none (its computer name). */
-const SNV_MACHINE = "resolume-snv";
+const SNV_MACHINE = "songs-snv";
 
 /** The settings the config writes: none may change (the config shows a blank
  *  one as its default, so the config alone would not tell). */

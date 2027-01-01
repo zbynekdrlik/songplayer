@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rig-lease HOLD for SongPlayer's resolume-snv jobs (#314).
+"""Rig-lease HOLD for SongPlayer's songs-snv jobs (#314).
 
 `rig_lease_gate.py` only WAITS while another repo holds the dev1 rig lease; it
 never takes it, so a camera-box run could start in the middle of our deploy or
@@ -30,7 +30,7 @@ Three subcommands, one per workflow step:
 
 - `acquire` (the job's first box step, BEFORE the gate: the acquire is the
   wait, so the job holds its place in camera-box's line): takes `resources`
-  (resolume-snv) for `--max-hold-s` with `--reason`, waiting while another
+  (songs-snv) for `--max-hold-s` with `--reason`, waiting while another
   holder answers 409 (every `--poll-seconds`, at most `--max-wait-seconds`,
   then exit 3 like the gate; each waiting line names the holder and our
   `queue_position`; a 5xx or 429 answer counts as no answer). Taken -> the
@@ -56,7 +56,7 @@ Three subcommands, one per workflow step:
   declared hold, or reclaimed) -> exit 4 after the release: the job ran
   part of its box work unheld, so it fails (#370).
 
-Stdlib only: it runs on resolume-snv's `C:\\Program Files\\Python312`.
+Stdlib only: it runs on songs-snv's `C:\\Program Files\\Python312`.
 """
 
 from __future__ import annotations
@@ -293,7 +293,7 @@ def acquire(
                 why = f"still held after {waited:.0f} min"
             log(
                 f"::error::rig lease hold: {why} - held by {describe(held or {})}"
-                f" (waited {waited:.0f} min) - not touching resolume-snv"
+                f" (waited {waited:.0f} min) - not touching songs-snv"
             )
             return EXIT_STILL_HELD, None
         pause = min(poll_seconds, remaining)
@@ -329,13 +329,13 @@ def heartbeat(
                 log(
                     "::error::rig lease hold: the lease is lost - the declared"
                     " hold ran out (409 over_hold): this job is past its"
-                    " max_hold_s and another run may take resolume-snv now"
+                    " max_hold_s and another run may take songs-snv now"
                 )
                 return EXIT_LOST
             log(
                 f"::error::rig lease hold: the lease is lost ({status}"
                 f" {one_line(payload.get('error', ''))}) - another run may take"
-                " resolume-snv now"
+                " songs-snv now"
             )
             return EXIT_LOST
         sleep(interval)

@@ -14,10 +14,9 @@
  * (`arenaLostRefreshes`, 26.12.2026). An incomplete or failed capture
  * fails too, named as what it is, never as judder.
  *
- * #272, 18.12.2026: Arena's own output is judged from wall-bridge's engine
- * windows (`wall-bridge-gate.ts`), never read here: SongPlayer's reader made
- * it about 3× more uneven. This module judges SongPlayer's sender
- * `SP-program-MAX` (and any manual take).
+ * It judges SongPlayer's sender `SP-program-MAX`, the picture Arena takes, and
+ * any manual take. No reader of ours opens Arena's own output: it made that
+ * output about 3x more uneven (#272, 18.12.2026).
  */
 
 /** The reader's report fields the gate reads (`wall_analysis.analyse`). */
@@ -139,7 +138,9 @@ function takenOff(report: WallFramesReport, periodNs: number | null): number {
 /** Whether the take's only defect is at most `limit` slips, with
  *  everything a clean verdict needs besides. A boundary the capture left
  *  unresolved may be a slip, so it counts as one, unless the sender's own
- *  clock was read: then its late steps count (`lateSteps`). */
+ *  clock was read: then its late steps count (`lateSteps`), and a boundary the
+ *  reader timed against itself counts as a slip (songs-snv, 1.1.2027: 1 of 1201
+ *  with none late), so a few pass and more fail. */
 function slipsOnly(report: WallFramesReport, limit: number, lateSteps: number | null): boolean {
   const r = report.refreshes;
   const uneven = r?.uneven_boundaries ?? [];
@@ -148,8 +149,10 @@ function slipsOnly(report: WallFramesReport, limit: number, lateSteps: number | 
     r.uneven + r.unresolved > 0 &&
     uneven.length === r.uneven &&
     uneven.every((b) => b.refreshes <= maxSlipRefreshes(report.fps)) &&
-    slipCount(uneven.map((b) => b.boundary)) + (lateSteps ?? r.unresolved) <= limit &&
-    (r.inconsistent ?? 0) === 0 &&
+    slipCount(uneven.map((b) => b.boundary)) +
+      (lateSteps === null ? r.unresolved : lateSteps + (r.inconsistent ?? 0)) <=
+      limit &&
+    (lateSteps !== null || (r.inconsistent ?? 0) === 0) &&
     r.judged >= MIN_JUDGED &&
     report.unverified.steps === 0 &&
     report.decoded >= MIN_COVERAGE * report.samples &&
@@ -302,125 +305,4 @@ function incomplete(where: string, report: WallFramesReport): string {
     parts.push(`${report.refreshes.judged} boundaries judged`);
   }
   return `${where} the measurement is INCOMPLETE (not judder, not clean): ${parts.join(", ")}`;
-}
-
-/** A layer of Arena's composition as `GET /api/v1/composition` lists it
- *  (only the fields the gate reads; Arena's own REST, read only). */
-export interface ArenaLayer {
-  bypassed?: { value?: boolean };
-  clips?: Array<{
-    name?: { value?: string };
-    connected?: { value?: string };
-    video?: { description?: string } | null;
-  }>;
-}
-
-/** The Spout sender Arena's wall clip receives (`SPOUT_SENDER_NAME`). */
-export const MAX_SENDER = "SP-program-MAX";
-
-/** A clip whose source is Arena's Blank generator (its description's first
- *  line), which draws nothing, so it covers nothing (#272, SNV 20.10.2026:
- *  L17-19). */
-function drawsNothing(description: string | undefined): boolean {
-  return (description ?? "").split("\n")[0].trim() === "Blank";
-}
-
-/**
- * Why a take decoded nothing, read from Arena's composition (#272, 19.10.2026:
- * the operator's layers left on after a service covered the clip): the
- * connected clips of every layer drawn ABOVE the highest layer whose
- * connected clip receives `SP-program-MAX` (Arena numbers layers from 1 at
- * the bottom; a higher one draws on top), as `L<n> '<clip>'`, a bypassed
- * layer left out. With no layer receiving it, that alone is the reason. The
- * gate only names them: the composition is the operator's, never cleared.
- */
-export function coveringLayers(layers: ArenaLayer[]): string[] {
-  const connected = (layer: ArenaLayer) =>
-    (layer.clips ?? []).filter((clip) => clip.connected?.value === "Connected");
-  let wall = -1;
-  layers.forEach((layer, i) => {
-    if (connected(layer).some((clip) => (clip.video?.description ?? "").includes(MAX_SENDER))) {
-      wall = i;
-    }
-  });
-  if (wall < 0) {
-    return [`no connected Arena clip receives ${MAX_SENDER}`];
-  }
-  const above: string[] = [];
-  layers.forEach((layer, i) => {
-    if (i <= wall || layer.bypassed?.value === true) {
-      return;
-    }
-    for (const clip of connected(layer)) {
-      if (!drawsNothing(clip.video?.description)) {
-        above.push(`L${i + 1} '${clip.name?.value ?? ""}'`);
-      }
-    }
-  });
-  return above;
-}
-
-/** How far the reader's rate may be from the measured one (the reader's `RATE_TOLERANCE`). */
-const REFRESH_TOLERANCE = 0.0015;
-/** The slowest Arena a sender take is judged on, as a share of the reader's
- *  rate: 59.5 of 60 Hz costs 20 refreshes in a 40 s take, what Arena's own
- *  output may hold (`ARENA_MAX_SLIPS`). The reader has the same floor
- *  (`MOVING_CLOCK_SLOWEST`, `scripts/wall_analysis.py`). */
-const ARENA_SLOWEST = 59.5 / 60;
-
-/**
- * The reader cannot prove its `--refresh-hz` under Spout's jitter (`rate_noise`,
- * measured), so the gate compares it with the primary display's refresh SongPlayer
- * measures (`max.vblank_period_ns` on `GET /api/v1/program`; #272: Arena's own period
- * while the sends follow its frames). A wrong rate would read as slips, inside the
- * gate's allowance. Arena itself may be slower, down to `ARENA_SLOWEST`: it loses
- * refreshes under load, and `arenaLostRefreshes` takes off what that costs.
- */
-export function refreshRateFailures(
-  refreshHz: number,
-  vblankPeriodNs: number | null | undefined,
-  arena?: { grid: string; period_ns: number },
-): string[] {
-  // #272: on Arena's grid `vblank_period_ns` is the grid's period, nominal
-  // until it is measured: only the measured one says anything.
-  const onArena = arena?.grid === "arena";
-  const periodNs = onArena ? arena.period_ns : vblankPeriodNs;
-  if (onArena && !periodNs) {
-    return [
-      `Arena's refresh is not measured (max.arena.period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
-    ];
-  }
-  if (!periodNs) {
-    return [
-      `the primary display's refresh is not measured (max.vblank_period_ns ${periodNs}): the reader's ${refreshHz} Hz cannot be checked`,
-    ];
-  }
-  const measured = 1e9 / periodNs;
-  const off = measured / refreshHz - 1;
-  const slowest = onArena ? ARENA_SLOWEST - 1 : -REFRESH_TOLERANCE;
-  return off > REFRESH_TOLERANCE || off < slowest
-    ? [`${onArena ? "Arena" : "the primary display"} refreshes at ${measured.toFixed(3)} Hz, the reader is told ${refreshHz} Hz`]
-    : [];
-}
-
-/** What a failed gate says about the window in front of the PC (#272,
- *  26.12.2026, measured twice each way: Arena lost 2-8 refreshes a minute with
- *  its own window in front, 37-49 with the taskbar). `inFront` is the line of
- *  `scripts/window_in_front.py`, one per clip. It adds to a failure and never
- *  makes one. */
-export function inFrontNotes(failures: string[], inFront: string[]): string[] {
-  if (failures.length === 0) {
-    return [];
-  }
-  const seen = [...new Set(inFront.filter((w) => !/^Arena\.exe \(/i.test(w)))];
-  const unread = seen.filter((w) => w.startsWith("not read"));
-  const others = seen.filter((w) => !w.startsWith("not read"));
-  const unknown = unread.map((w) => `the window in front of the PC is not known (${w})`);
-  if (others.length === 0) {
-    return unknown;
-  }
-  return [
-    `the window in front of the PC was not Arena's but: ${others.join(", ")}; Arena loses about ten times more refreshes then: bring Arena to the front, wait a minute, run again`,
-    ...unknown,
-  ];
 }

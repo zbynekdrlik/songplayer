@@ -110,12 +110,9 @@ test("held clocks pass; every other state fails by name (#317)", () => {
   expect(heldFailures(undefined)).toHaveLength(1);
 });
 
-/** The switch is OFF unless "true": a PC where it is off fails by its name. */
-test("a PC whose switch is not on fails naming the setting (#317)", () => {
-  expect(heldFailures({ ...HELD, enabled: false, state: "off" })).toEqual([
-    'gpu_clocks_hold is not "true" on this PC: the clocks are not held and the wall ' +
-      "stops at every 4K song's end",
-  ]);
+/** #448: the hold is a means; the stall is what the hall sees. */
+test("a PC whose switch is off is judged by its stalls alone", () => {
+  expect(heldFailures({ ...HELD, enabled: false, state: "off" })).toEqual([]);
 });
 
 test("a round with no stall passes, a small lateness included (#317)", () => {

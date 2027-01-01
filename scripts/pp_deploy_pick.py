@@ -47,8 +47,8 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 
 
 # CI's two jobs on resolume-snv, the only ones `snv_away` may miss.
-SNV_DEPLOY = "Deploy to win-resolume"
-SNV_E2E = "E2E Tests (win-resolume)"
+SNV_DEPLOY = "Deploy to songs-snv"
+SNV_E2E = "E2E Tests (songs-snv)"
 # The jobs that must have run and passed (a skip is not enough).
 MUST_PASS = ("Gate", "Build Tauri (Windows)", "Build WASM (trunk)")
 

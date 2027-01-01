@@ -46,12 +46,16 @@ async fn an_input_is_the_last_item_with_its_settings() {
         (&json!(true), &Value::Null)
     );
     let settings = json!({"source": SOURCE, "crop_left": 139, "crop_top": 0, "crop_right": 0,
-                          "crop_bottom": 0, "gain_db": 0.0, "vban": null});
+                          "crop_bottom": 0, "gain_db": 0.0, "vban": null,
+                          "dante": false});
     assert_eq!(ndi["ndi_input"], settings);
 
     let sound = json!({"input": {"source": "", "vban": {"stream": "cg-resolume"}}});
     let (_, named) = ask(&state, "POST", &uri, &sound.to_string()).await;
     assert_eq!(named["title"], "cg-resolume");
+    let sound = json!({"input": {"source": "", "dante": true}});
+    let (_, named) = ask(&state, "POST", &uri, &sound.to_string()).await;
+    assert_eq!(named["title"], "Dante");
 }
 
 #[tokio::test]

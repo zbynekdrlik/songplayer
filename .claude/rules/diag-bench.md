@@ -29,7 +29,7 @@ Port 8920 (`sp_core::config::DEFAULT_API_PORT`). From a Linux box on the
 LAN:
 
 ```bash
-curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
+curl -s -X POST http://10.77.9.26:8920/api/v1/diag/decode-bench \
   -H 'content-type: application/json' -d '{"file":"av1_2160p.mp4","seconds":15}'
 ```
 
@@ -63,7 +63,7 @@ below):
   each 4K sample (AV1, VP9) within D2.
 
   ```bash
-  curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
+  curl -s -X POST http://10.77.9.26:8920/api/v1/diag/decode-bench \
     -H 'content-type: application/json' \
     -d '{"file":"av1_2160p.mp4","seconds":15,"resident":true}'
   ```
@@ -237,7 +237,7 @@ failed`).
 - Record the SNV and PP answers on #279 (P0's gate).
 
 ```bash
-curl -s -X POST http://10.77.9.21:8920/api/v1/diag/decode-bench \
+curl -s -X POST http://10.77.9.26:8920/api/v1/diag/decode-bench \
   -H 'content-type: application/json' -d '{"probe":true}'
 ```
 

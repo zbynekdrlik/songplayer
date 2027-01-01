@@ -17,7 +17,7 @@ Since #229 `GET …/api/v1/settings` masks every secret (`settings-masking.md`):
 a key read through it is the literal `********`. Never read a key through the
 API; never put one on a command line, in a log or in a commit.
 
-- **On win-resolume:** read it read-only from SongPlayer's database inside
+- **On songs-snv:** read it read-only from SongPlayer's database inside
   Python, straight into the process env (the value goes from Python's stdout
   into the variable: never echoed, never on argv). PowerShell mangles an
   inline `python -c "..."` (`lyrics-eval-backends.md`), so `FileWrite` this
@@ -84,7 +84,7 @@ Gemini Live Translate won. The facts worth keeping for a future hunt:
   `n challenge solving failed` / `The page needs to be reloaded`. Drop a
   `deno.exe` on PATH for the yt-dlp process. (This means SongPlayer's OWN box
   downloads are also n-challenge-broken until the box gets a JS runtime.)
-- Pull large files OFF win-resolume via a temp `python -m http.server` +
+- Pull large files OFF songs-snv via a temp `python -m http.server` +
   `curl` from dev1 (NOT `FileDownload` — it base64s into the transcript).
 
 ## Gemini Live Translate (the production engine)
@@ -210,7 +210,7 @@ the SDK models are `extra='forbid'`, so a mistyped config field fails at build;
 the Developer-API default `api_version` is `v1beta` (`dub_worker.py` pins
 `v1alpha` — compare with `--api-version v1alpha` if the default is refused).
 
-**Running it on win-resolume (main session, MCP `Shell`, PowerShell).** The script
+**Running it on songs-snv (main session, MCP `Shell`, PowerShell).** The script
 imports nothing from `eval.*`, so copy the single file to the box and run it
 directly. Put the key in the process env WITHOUT printing it, read read-only
 from SongPlayer's database inside Python (`read_gemini_key.py`, "Reading the

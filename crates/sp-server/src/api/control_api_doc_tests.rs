@@ -28,7 +28,7 @@ fn every_route_of_the_doc_is_in_the_router_with_its_method() {
     let doc = include_str!("../../../../docs/control-api.md").replace("\r\n", "\n");
     let router = include_str!("mod.rs").replace("\r\n", "\n");
     let routes = doc_routes(&doc);
-    assert_eq!(routes.len(), 11, "{routes:?}");
+    assert_eq!(routes.len(), 12, "{routes:?}");
     for (method, path) in &routes {
         assert!(routed(&router, method, path), "{method} {path}");
     }

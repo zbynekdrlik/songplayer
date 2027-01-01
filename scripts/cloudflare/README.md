@@ -1,10 +1,10 @@
 # Cloudflare Access — `spsnv.newlevel.media`, `sppp.newlevel.media` (public SongPlayer dashboard)
 
-The public dashboard is published through a Cloudflare Tunnel from `win-resolume`
-(see the `win-resolume-ops` skill's tunnel section). The tunnel does **no
+The public dashboard is published through a Cloudflare Tunnel from `songs-snv`
+(see the `resolume-pc-ops` skill's tunnel section). The tunnel does **no
 authentication** on its own, so a **Cloudflare Access** (Zero Trust) application
 sits in front of the public hostname and requires an e-mail one-time PIN before
-any request reaches the origin. The LAN path (`http://10.77.9.21:8920`,
+any request reaches the origin. The LAN path (`http://10.77.9.26:8920`,
 `sp.local`) is untouched — Access is bound to the public hostname only.
 
 Issue: zbynekdrlik/songplayer#155.
@@ -35,7 +35,7 @@ through `spsnv.newlevel.media/api/v1/peer`: an Access app of its own
 
 | Hostname | Tunnel | Connector | Origin | Access app |
 |---|---|---|---|---|
-| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` | win-resolume service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
+| `spsnv.newlevel.media` | `sp-player` `0242c8d3-aa90-43e9-bbe3-897f53f86d03` | songs-snv service `Cloudflared` | `http://localhost:8920` | `f60304f6-ccc1-440b-9330-78a23314b493` |
 | `sppp.newlevel.media` | `sp-player-pp` `72c060fd-bff8-4470-90cc-d55be2296f83` (created 9.10.2026) | resolume-pp service `Cloudflared` (winget `Cloudflare.cloudflared`, `C:\Program Files (x86)\cloudflared`; token in `C:\ProgramData\cloudflared_tunnel_token.txt`, `--protocol http2` like SNV) | `http://localhost:8920` | `d8ca9d07-a044-4167-9e2a-7862f45aeb82` |
 
 Both Access apps have the settings above and the same three owners in their
@@ -117,7 +117,7 @@ CFIP=$(dig +short A spsnv.newlevel.media @1.1.1.1 | head -1)
 curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/ | grep -iE '^HTTP|^location'
 curl -sI --resolve "spsnv.newlevel.media:443:$CFIP" https://spsnv.newlevel.media/api/v1/status | grep -iE '^HTTP|^location'
 
-# LAN path must still be 200 (run on win-resolume, read-only):
+# LAN path must still be 200 (run on songs-snv, read-only):
 #   Invoke-WebRequest http://127.0.0.1:8920/api/v1/status  -> 200
 ```
 

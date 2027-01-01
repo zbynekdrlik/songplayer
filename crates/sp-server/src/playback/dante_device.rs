@@ -1,4 +1,4 @@
-//! #285: the native Dante output. SongPlayer's own TX-only Dante device
+//! #285: the native Dante output. SongPlayer's own Dante device
 //! (dstack's `dlink`, threads in this process, no driver and no DVS) behind
 //! the [`AsioDevice`] seam, so `asio_out`'s worker, its ring, its drift servo
 //! and its status serve it unchanged: the stack's `dstack-engine` thread calls
@@ -6,9 +6,10 @@
 //! Dante media clock.
 //!
 //! Two TX channels on dlink's defaults: 24-bit, block 128, a 15 ms budget, a
-//! pump margin of 2/5 of the budget, no real-time setup. The worker writes the
+//! pump margin of 2/5 of the budget, its PC's main audio (#448). The worker writes the
 //! program's 48 kHz; the device runs at the network's rate and dlink converts
 //! on the device's clock (`Config::network_rate`, #285 step 2, dstack #90).
+//! #449: two RX channels beside them; their blocks go to `dante_in`.
 //! The stack pulls and never stretches time; the servo keeps the ring's fill.
 //! Without PTP the pump paces itself and drops its outputs, and the device
 //! keeps announcing: the stack starts sending once the clock is ready.
@@ -44,6 +45,7 @@ use crate::playback::asio_format::AsioSample;
 use crate::playback::asio_hold::{DriverHold, DriverHolds};
 use crate::playback::asio_out::{AsioDevice, Opened, Started};
 use crate::playback::asio_state::{DeviceEvents, Reason};
+use crate::playback::dante_in::{self, DanteIn};
 use crate::playback::dante_slots;
 
 /// The largest block the stack's pump runs (its `block` setting).
@@ -174,8 +176,12 @@ impl DanteParams {
     fn config_on(&self, ports: Option<(Ports, u16)>) -> Config {
         let config = Config::new(self.device.clone(), self.dir.join("state.toml"))
             .tx(["01", "02"])
+            .rx(dante_in::CHANNELS)
             .sample_rate(self.rate)
             .network_rate(self.network_rate)
+            // #448: where MMCSS is off (every dasio PC) only this lifts the
+            // media threads above Arena and the other programs.
+            .main_audio(true)
             .product("New Level", "SongPlayer");
         // #334: the entry's Dante latency P is dlink's network latency (its
         // 1 ms) + the receive buffer.
@@ -349,12 +355,14 @@ pub struct Counts {
     primed: AtomicBool,
 }
 
-/// The stack's callback: the ring's interleaved stereo into the two outputs.
+/// The stack's callback: the ring's interleaved stereo into the two outputs,
+/// the two inputs to `dante_in`.
 /// Allocates, locks and logs nothing, as a buffer switch.
 pub struct RingProcess {
     ring: rtrb::Consumer<f32>,
     scratch: Vec<f32>,
     counts: Arc<Counts>,
+    heard: Option<dante_in::Writer>,
 }
 
 impl RingProcess {
@@ -363,12 +371,22 @@ impl RingProcess {
             ring,
             scratch: vec![0.0; MAX_BLOCK * DANTE_CHANNELS],
             counts,
+            heard: None,
         }
+    }
+
+    /// What the device receives goes to `writer`.
+    pub fn heard_by(mut self, writer: dante_in::Writer) -> Self {
+        self.heard = Some(writer);
+        self
     }
 }
 
 impl Process for RingProcess {
     fn process(&mut self, block: &mut Block<'_>) {
+        if let Some(heard) = &mut self.heard {
+            heard.take(block.input(0), block.input(1));
+        }
         let frames = block.frames();
         let want = (frames * DANTE_CHANNELS).min(self.scratch.len());
         // Whole frames only (dstack#371): half a frame in the ring (its
@@ -457,6 +475,8 @@ pub struct DanteDevice {
     running: Option<Link>,
     counts: Arc<Counts>,
     link: DanteLink,
+    /// Where what it receives goes (#449).
+    input: Arc<DanteIn>,
     /// The Dante latency the running device advertised at the last poll, ns.
     advertised_ns: Option<u64>,
     /// From `open` until after the stack stopped.
@@ -488,6 +508,7 @@ impl DanteDevice {
             running: None,
             counts: Arc::default(),
             link,
+            input: dante_in::global().clone(),
             advertised_ns: None,
             hold: None,
             chosen: None,
@@ -503,6 +524,13 @@ impl DanteDevice {
     #[cfg(test)]
     fn with_adapters(mut self, adapters: Adapters) -> Self {
         self.adapters = adapters;
+        self
+    }
+
+    /// The same device, received by `input` (the tests' own).
+    #[cfg(test)]
+    fn received_by(mut self, input: Arc<DanteIn>) -> Self {
+        self.input = input;
         self
     }
 
@@ -592,9 +620,10 @@ impl DanteDevice {
             .take()
             .ok_or_else(|| Reason::Failed("the Dante device is not open".into()))?;
         self.counts = Arc::default();
-        let process = RingProcess::new(ring, Arc::clone(&self.counts));
+        let process =
+            RingProcess::new(ring, Arc::clone(&self.counts)).heard_by(self.input.writer());
         let map = Map {
-            rx: Vec::new(),
+            rx: vec![0, 1],
             tx: vec![0, 1],
         };
         let at = self
@@ -624,6 +653,7 @@ impl DanteDevice {
         );
         self.link
             .set(Some((Arc::clone(running.media()), self.ports(), at)));
+        self.input.device(Some(Arc::clone(running.media())));
         self.advertised_ns = Some(running.media().tx.advertised_latency_ns());
         self.running = Some(running);
         Ok(Started {
@@ -705,6 +735,7 @@ impl AsioDevice for DanteDevice {
 
     fn close(&mut self) {
         self.link.set(None);
+        self.input.device(None);
         self.config = None;
         self.at = None;
         self.seen = None;

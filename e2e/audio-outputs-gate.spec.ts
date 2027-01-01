@@ -503,22 +503,26 @@ test.describe("Dante gate (#285)", () => {
     ]);
   });
 
-  test("the pump must run in MMCSS at HIGH (#325)", () => {
-    expect(DANTE_PUMP_SCHEDULING).toBe("mmcss_high");
+  test("the pump must run above ordinary programs: MMCSS at HIGH, or realtime where MMCSS is off (#325, #448)", () => {
+    expect(DANTE_PUMP_SCHEDULING).toEqual(["mmcss_high", "realtime"]);
     const sent = { late_bins: [2000, 20, 3, 1, 0, 0] };
     const tx = { thread: "tx", scheduling: "mmcss_high", mmcss_task: 3 };
     for (const scheduling of ["highest", "mmcss_joined_priority_refused", "normal", "refused"]) {
       const pump = { thread: "pump", scheduling, mmcss_task: null };
       const after = danteFigures({ ...sent, threads: [pump, tx] });
       expect(danteGateFailures(out4(100, danteFigures()), out4(1900, after))).toEqual([
-        `Dante output out-4: pump scheduling ${scheduling}, want mmcss_high`,
+        `Dante output out-4: pump scheduling ${scheduling}, want mmcss_high or realtime`,
       ]);
     }
+    const lifted = { thread: "pump", scheduling: "realtime", mmcss_task: null };
+    expect(
+      danteGateFailures(out4(100, danteFigures()), out4(1900, danteFigures({ ...sent, threads: [lifted, tx] }))),
+    ).toEqual([]);
     // Only the pump's line counts: a TX thread at mmcss_high is no pump.
     for (const threads of [[tx], [], undefined]) {
       const after = danteFigures({ ...sent, threads });
       expect(danteGateFailures(out4(100, danteFigures()), out4(1900, after))).toEqual([
-        "Dante output out-4: pump scheduling not listed, want mmcss_high",
+        "Dante output out-4: pump scheduling not listed, want mmcss_high or realtime",
       ]);
     }
     // The second read decides: a first read before the pump listed itself passes.
@@ -615,7 +619,7 @@ test.describe("Dante gate (#285)", () => {
       "Dante output out-4: live_flows 1 -> 0, want at least 1",
       "Dante output out-4: packets sent (late_bins sum) 1024 -> 1024, want growth",
       "Dante output out-4: pump_missed 0 -> 7",
-      "Dante output out-4: pump scheduling not listed, want mmcss_high",
+      "Dante output out-4: pump scheduling not listed, want mmcss_high or realtime",
     ]);
   });
 });

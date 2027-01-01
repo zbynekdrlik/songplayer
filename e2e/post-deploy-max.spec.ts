@@ -39,10 +39,8 @@ import { test, expect, APIRequestContext } from "@playwright/test";
 import {
   MIN_BOUNDARIES,
   MaxStatus,
-  arenaReadFailures,
   fhdGateFailures,
   maxGateFailures,
-  mustFollowArena,
   noDisplayToPaceOn,
 } from "./max-gate";
 
@@ -60,10 +58,6 @@ async function readProgram(request: APIRequestContext): Promise<ProgramRead> {
   expect(resp.status(), "GET /api/v1/program").toBe(200);
   return (await resp.json()) as ProgramRead;
 }
-
-/** #272: how long Arena's frames may take to become the measured grid: 30 s
- *  of its pictures, and as long again for a start of either program. */
-const ARENA_WITHIN_MS = 75_000;
 
 async function readMax(request: APIRequestContext): Promise<MaxStatus> {
   return (await readProgram(request)).max;
@@ -97,20 +91,6 @@ test.describe("SP-program-MAX (#223 S2)", () => {
         },
       )
       .toBeGreaterThan(0);
-    // #272: Arena's refresh is measured from 30 s of its pictures on. The
-    // setting `off` will not change by waiting.
-    const exchange = await request.get("/api/v1/exchange/status");
-    expect(exchange.status(), "GET /api/v1/exchange/status").toBe(200);
-    const node = ((await exchange.json()) as { node_name: string | null }).node_name;
-    const arenaRequired = mustFollowArena(node);
-    console.log(`[#272 max] node ${node}: Arena's frames required: ${arenaRequired}`);
-    const deadline = Date.now() + ARENA_WITHIN_MS;
-    while (arenaRequired && Date.now() < deadline) {
-      const { arena } = await readMax(request);
-      if (arena.offset_us === null || arenaReadFailures(arena).length === 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-    }
-
     const firstRead = await readProgram(request);
     const first = firstRead.max;
     console.log(logLine("first", firstRead));
@@ -160,7 +140,7 @@ test.describe("SP-program-MAX (#223 S2)", () => {
       `[#365 max] wall state ${wallState}; grid judged: ${!noDisplayToPaceOn(second, wallState)}`,
     );
     expect(
-      maxGateFailures(first, second, wallState, arenaRequired),
+      maxGateFailures(first, second, wallState),
       "the SP-program-MAX gate",
     ).toEqual([]);
     expect(

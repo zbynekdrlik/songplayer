@@ -252,7 +252,7 @@ pub async fn start(
     let tools_status = Arc::new(RwLock::new(ToolsStatus::default()));
     let tool_paths: Arc<RwLock<Option<ToolPaths>>> = Arc::new(RwLock::new(None));
     let (sync_tx, mut sync_rx) = mpsc::channel::<SyncRequest>(64);
-    let (resolume_cmd_tx, mut resolume_cmd_rx) = mpsc::channel::<resolume::ResolumeCommand>(64);
+    let (resolume_cmd_tx, resolume_cmd_rx) = mpsc::channel::<resolume::ResolumeCommand>(64);
 
     // #321: every text AI task goes to OpenRouter, its model, the key and
     // the paid-AI switch read live from the database at every call.
@@ -703,19 +703,8 @@ pub async fn start(
     tokio::spawn(reprocess_worker.run(shutdown_tx.subscribe()));
 
     // 9. Resolume command forwarding (registry was built before AppState above).
-    // Forward commands from the shared channel to all host workers.
-    // Uses try_send to avoid blocking the broadcast loop on a slow Resolume host;
-    // dropped messages are logged at debug level for observability.
-    let resolume_senders = resolume_registry.host_senders();
-    tokio::spawn(async move {
-        while let Some(cmd) = resolume_cmd_rx.recv().await {
-            for tx in &resolume_senders {
-                if let Err(e) = tx.try_send(cmd.clone()) {
-                    tracing::debug!(%e, "Resolume command dropped (channel full or closed)");
-                }
-            }
-        }
-    });
+    // #451: and the words on the wall, for who reads them in Arena's place.
+    tokio::spawn(resolume_registry.forward(resolume_cmd_rx));
 
     // #14 karaoke: seed the process-global live control before pipelines spawn.
     crate::stems::control::init_from_settings(&pool).await;

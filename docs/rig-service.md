@@ -6,7 +6,7 @@ sets the settings below. SongPlayer's own API (`/api/v1/…`) and Nastavenia
 keep everything else.
 
 - Base: `http://<host>:8920` (one address per PC in dcontroller's config:
-  resolume-snv, resolume-pp), and `https://<name>` where the node has its own
+  songs-snv, resolume-pp), and `https://<name>` where the node has its own
   name. JSON, no token: the same LAN writes every setting through
   `/api/v1/settings` already. A connection arriving on a Dante-network address
   is dropped unread.

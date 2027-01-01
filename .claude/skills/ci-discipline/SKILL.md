@@ -76,7 +76,7 @@ For any feature whose claim is "improves production behavior":
   not mocks of each step
 - At minimum: boot a worker, point at a fixture DB + cache with representative
   songs, run one full processing cycle, assert expected DB state
-- If a live Claude call is too expensive for CI: run it manually on win-resolume
+- If a live Claude call is too expensive for CI: run it manually on songs-snv
   against a small fixture set and document the run in the PR body before merging
 - STOP shipping "CI green" as proof of correctness — quality gates must measure
   on REAL data
@@ -95,7 +95,7 @@ path. Cron-scheduled jobs do not gate dev pushes.
 
 ## Eval → CI for runner checkout race
 
-Eval scripts running on win-resolume that subprocess into backend Python files
+Eval scripts running on songs-snv that subprocess into backend Python files
 MUST reference a stable copy under `C:\ProgramData\SongPlayer\eval-cache\`
 (not the actions-runner checkout at `C:\actions-runner\_work\songplayer\`). The
 checkout gets wiped + reset mid-run by any passing CI job. Copy backends to
@@ -114,8 +114,8 @@ Never leave the wall on whatever scene the last test happened to switch to.
 Since #124 the pipeline runs the shared build/test jobs ONCE, on the `push`
 event (`if: github.event_name == 'push'`). Only the PR-specific gates
 (`version-check`, `mutation-testing`, `red-green-order`) run on `pull_request`.
-The required checks (`Gate`, `Deploy to win-resolume`, `E2E Tests
-(win-resolume)`) are produced by the push run and satisfy the dev→main PR by
+The required checks (`Gate`, `Deploy to songs-snv`, `E2E Tests
+(songs-snv)`) are produced by the push run and satisfy the dev→main PR by
 commit-SHA match, so the merge stays gated with no branch-protection change.
 When editing triggers: never drop `if: github.event_name == 'push'` from a
 shared job (that re-introduces the 2×-per-commit double-fire), keep

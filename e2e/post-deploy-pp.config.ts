@@ -28,8 +28,8 @@ import { defineConfig } from "@playwright/test";
  * Arena-Bridge once stopped accepting for hours unnoticed) +
  * `post-deploy-web-tls.spec.ts` (#404: HTTPS on :443 is what PP's own
  * `web_tls_name` asks for; with no name set, off and nothing listening) +
- * `post-deploy-pp-wall.spec.ts` (#272: every frame of the wall clips in
- * SongPlayer's own sender; PP has no wall-bridge to judge Arena's output).
+ * `post-deploy-wall-frames.spec.ts` (#272: every frame of the wall clips in
+ * SongPlayer's own sender).
  * The SNV suite is post-deploy.config.ts; it ignores post-deploy-pp*.
  */
 export default defineConfig({
@@ -47,7 +47,7 @@ export default defineConfig({
     "**/post-deploy-block-songs.spec.ts",
     "**/post-deploy-resolume-reach.spec.ts",
     "**/post-deploy-web-tls.spec.ts",
-    "**/post-deploy-pp-wall.spec.ts",
+    "**/post-deploy-wall-frames.spec.ts",
   ],
   timeout: 90_000,
   retries: 0,

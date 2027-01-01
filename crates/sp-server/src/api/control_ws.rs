@@ -27,6 +27,7 @@ use serde::Serialize;
 use tracing::{info, warn};
 
 use crate::AppState;
+use crate::playback::program_bus::ProgramStatus;
 use crate::playback::program_switch::{RefusedSource, refused_sources};
 
 /// The contract's version, in every frame.
@@ -50,6 +51,10 @@ pub struct ControlFrame {
     /// The source on program: a playlist id, `-2` Blank, `-3`
     /// Zdieľanie NB; `null` before any.
     pub source: Option<i64>,
+    /// #450: the source its sound comes from.
+    pub sound_source: Option<i64>,
+    /// #450: the sound was chosen apart from the picture.
+    pub sound_held: bool,
     /// A transition window is running.
     pub fading: bool,
     /// The playlists a cut refuses now; `null` while they cannot be read.
@@ -78,10 +83,9 @@ pub struct ControlOnAir {
 /// The item on air as the bus names it: (playlist, video).
 pub type ItemOnAir = (i64, i64);
 
-/// The frame for these facts.
+/// The frame for these facts (`program`: the sources and the transition).
 pub fn frame(
-    source: Option<i64>,
-    fading: bool,
+    program: &ProgramStatus,
     refused: Option<&[RefusedSource]>,
     item: Option<ItemOnAir>,
     title: Option<&str>,
@@ -89,8 +93,10 @@ pub fn frame(
     ControlFrame {
         kind: "program",
         v: CONTROL_VERSION,
-        source,
-        fading,
+        source: program.source,
+        sound_source: program.sound_source,
+        sound_held: program.sound_held,
+        fading: program.transition.active.is_some(),
         cut_refused: refused.map(|list| {
             list.iter()
                 .map(|r| ControlRefused {
@@ -272,13 +278,7 @@ async fn serve(socket: WebSocket, state: AppState, _seat: Seat<'static>) {
             let title = read_title(&state, video_id).await;
             titles.store(video_id, title);
         }
-        let next = frame(
-            status.source,
-            status.transition.active.is_some(),
-            refused.as_deref(),
-            item,
-            titles.title(),
-        );
+        let next = frame(&status, refused.as_deref(), item, titles.title());
         if let Some(sent) = gate.next(next) {
             let Ok(text) = serde_json::to_string(&sent) else {
                 break;

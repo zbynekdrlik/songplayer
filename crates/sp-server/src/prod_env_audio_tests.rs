@@ -299,6 +299,7 @@ fn an_mmcss_value_is_shown_as_windows_names_it() {
 #[test]
 fn every_mmcss_value_that_is_not_the_production_one_is_named() {
     let windows_default = MmcssFacts {
+        service_off: false,
         system_responsiveness: Reading::Value(20),
         network_throttling_index: Reading::Value(10),
         pro_audio_priority: Reading::Value(1),
@@ -314,6 +315,7 @@ fn every_mmcss_value_that_is_not_the_production_one_is_named() {
         ]
     );
     let missing = MmcssFacts {
+        service_off: false,
         system_responsiveness: Reading::Absent,
         network_throttling_index: Reading::Absent,
         pro_audio_priority: Reading::Absent,

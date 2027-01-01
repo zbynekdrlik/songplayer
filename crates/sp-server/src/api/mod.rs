@@ -34,6 +34,7 @@ pub mod test_item; // #228: /api/v1/test-item (camera-box's measurement clip as 
 pub mod ui_usage; // #256: POST /api/v1/ui-usage + GET /api/v1/ui-usage/summary (the usage log)
 pub mod video_upgrade; // #223 S11: POST /api/v1/video-upgrade (one song's in-place upgrade)
 pub mod videos;
+pub mod wall_text_ws; // #451: GET /api/v1/wall/text/ws (the words on the wall)
 pub mod web_page_files; // #415: a file for a page that asks for one
 pub mod web_page_view; // #415: a page live in the operator's browser
 pub mod web_pages; // #415: the loaded web pages: status, open, input
@@ -248,6 +249,10 @@ pub fn router(state: AppState, dist_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/v1/control/ws",
             axum::routing::get(control_ws::control_ws),
+        )
+        .route(
+            "/api/v1/wall/text/ws",
+            axum::routing::get(wall_text_ws::wall_text_ws),
         )
         .route(
             "/api/v1/program/cut",

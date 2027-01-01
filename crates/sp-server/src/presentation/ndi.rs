@@ -29,6 +29,7 @@ pub(super) fn ndi_of(r: &SqliteRow) -> Result<Option<NdiItem>, sqlx::Error> {
         crop_bottom: r.try_get("crop_bottom")?,
         gain_db: r.try_get("ndi_gain_db")?,
         vban,
+        dante: r.try_get("dante")?,
     }))
 }
 
@@ -36,7 +37,8 @@ pub(super) fn ndi_of(r: &SqliteRow) -> Result<Option<NdiItem>, sqlx::Error> {
 pub async fn ndi_input(pool: &SqlitePool, video_id: i64) -> Result<Option<NdiItem>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT n.source, n.crop_left, n.crop_top, n.crop_right, n.crop_bottom, \
-                n.gain_db AS ndi_gain_db, n.vban_stream, n.vban_from, n.vban_port \
+                n.gain_db AS ndi_gain_db, n.vban_stream, n.vban_from, n.vban_port, \
+                n.dante \
          FROM presentation_items i JOIN ndi_inputs n ON n.id = i.ndi_input_id \
          WHERE i.video_id = ?",
     )
@@ -61,8 +63,8 @@ pub async fn add_ndi(
     let input_id: i64 = sqlx::query_scalar(
         "INSERT INTO ndi_inputs \
              (source, crop_left, crop_top, crop_right, crop_bottom, gain_db, \
-              vban_stream, vban_from, vban_port) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+              vban_stream, vban_from, vban_port, dante) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&input.source)
     .bind(input.crop_left)
@@ -73,6 +75,7 @@ pub async fn add_ndi(
     .bind(vban.map(|v| &v.stream))
     .bind(vban.map(|v| &v.from))
     .bind(vban.map(|v| v.port))
+    .bind(input.dante)
     .fetch_one(&mut *tx)
     .await?;
     let video_id: i64 = sqlx::query_scalar(
@@ -105,7 +108,8 @@ pub async fn set_ndi(
     let vban = input.vban.as_ref();
     let done = sqlx::query(
         "UPDATE ndi_inputs SET source = ?, crop_left = ?, crop_top = ?, crop_right = ?, \
-         crop_bottom = ?, gain_db = ?, vban_stream = ?, vban_from = ?, vban_port = ? WHERE id = \
+         crop_bottom = ?, gain_db = ?, vban_stream = ?, vban_from = ?, vban_port = ?, dante = ? \
+         WHERE id = \
          (SELECT ndi_input_id FROM presentation_items WHERE id = ? AND playlist_id = ?)",
     )
     .bind(&input.source)
@@ -117,6 +121,7 @@ pub async fn set_ndi(
     .bind(vban.map(|v| &v.stream))
     .bind(vban.map(|v| &v.from))
     .bind(vban.map(|v| v.port))
+    .bind(input.dante)
     .bind(item)
     .bind(id)
     .execute(pool)

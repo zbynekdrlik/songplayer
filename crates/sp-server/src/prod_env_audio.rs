@@ -22,7 +22,7 @@
 //!   `AutoDownload` 2, applied by the same setup).
 //! - **MMCSS** (GATE, #210 part 2): `SystemResponsiveness` 0,
 //!   `NetworkThrottlingIndex` 0xFFFFFFFF, the Pro Audio task at priority 6,
-//!   scheduling category High.
+//!   scheduling category High; not asked for while its service is disabled.
 //! - **Every wired adapter** (GATE, #285, the owner's rule):
 //!   `prod_env_audio_wired.rs`.
 //! - **Reported only**: the power scheme and core parking
@@ -113,6 +113,8 @@ impl NicFacts {
 /// MMCSS's system profile as read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MmcssFacts {
+    /// The service is disabled: nothing reads the values below.
+    pub service_off: bool,
     pub system_responsiveness: Reading<u32>,
     pub network_throttling_index: Reading<u32>,
     pub pro_audio_priority: Reading<u32>,
@@ -291,8 +293,13 @@ pub fn mmcss_shown(setting: MmcssSetting, value: u32) -> String {
 }
 
 /// MMCSS's problems: one "cannot be read" first when any value could not
-/// be read, then each value that is missing or not the production one.
+/// be read, then each value that is missing or not the production one; none
+/// while its service is disabled (#448: dasio's setting on songs-snv, where
+/// the sound threads run at real-time priority without it).
 pub fn mmcss_problems(m: &MmcssFacts) -> Vec<EnvProblem> {
+    if m.service_off {
+        return Vec::new();
+    }
     let mut unread = false;
     let mut problems = Vec::new();
     let dwords = [
@@ -523,6 +530,7 @@ pub fn production_example() -> AudioFacts {
         drivers_excluded: Some(true),
         store_auto_updates_off: Some(true),
         mmcss: MmcssFacts {
+            service_off: false,
             system_responsiveness: Reading::Value(SYSTEM_RESPONSIVENESS),
             network_throttling_index: Reading::Value(NETWORK_THROTTLING_OFF),
             pro_audio_priority: Reading::Value(PRO_AUDIO_PRIORITY),

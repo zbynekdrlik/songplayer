@@ -15,6 +15,7 @@
 //!   409): every consumer takes `SP-program`, so such a cut would black them
 //!   all at once. [`refused_sources`] lists those playlists by the same rule
 //!   for the dashboard, which disables their buttons.
+//! - #450: the sound may be chosen apart from the picture ([`held_after`]).
 //! - -3 ("Zdieľanie NB") is cut with no scene (the resolver names it); -2
 //!   (Blank, #245) with the scene `Blank`.
 //!
@@ -24,13 +25,12 @@
 //! record it served (`remote.last_remote_cut`).
 
 use serde::Serialize;
-use sp_core::config::{
-    PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID, PROGRAM_SHARE_LABEL,
-};
+use sp_core::config::{PROGRAM_BLANK_ID, PROGRAM_BLANK_LABEL, PROGRAM_SHARE_ID};
+use sp_core::shell::PRESENTATION_KIND;
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use crate::playback::program_bus::{ProgramBus, ProgramStatus, persist_and_cut};
+use crate::playback::program_bus::{Change, ProgramBus, ProgramStatus, persist_and_change};
 use crate::playback::scene_catalog::{SceneCatalog, load_catalog};
 
 /// The reasons a cut to a playlist is refused (#221 ROZHODNUTÉ 6022247729):
@@ -72,7 +72,7 @@ impl Refusal {
 
 /// The scene a cut to playlist `pid` is published with, or why it is
 /// refused: inactive (not in the catalog of the active playlists), or active
-/// with no scene. The ONE rule of [`switch_source`] and [`refused_sources`].
+/// with no scene. The ONE rule of [`switch_program`] and [`refused_sources`].
 pub fn cut_scene(catalog: &SceneCatalog, pid: i64) -> Result<&str, Refusal> {
     match catalog.scene_of(pid) {
         Some(scene) => Ok(scene),
@@ -81,7 +81,7 @@ pub fn cut_scene(catalog: &SceneCatalog, pid: i64) -> Result<&str, Refusal> {
     }
 }
 
-/// What a cut ([`switch_source`]) could not do.
+/// What a cut ([`switch_program`]) could not do.
 #[derive(Debug)]
 pub enum SourceError {
     /// The playlist cannot go on program; nothing cut.
@@ -120,85 +120,115 @@ pub async fn refused_sources(pool: &SqlitePool) -> Result<Vec<RefusedSource>, sq
         .collect())
 }
 
-/// Switch `SP-program` to a SOURCE (`POST /api/v1/program/cut`, which
-/// validated it: a known playlist, the share while a sharer is connected, or
+/// What `POST /api/v1/program/cut` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// The source to cut to; `None` = the picture stays.
+    pub source: Option<i64>,
+    pub sound: AskSound,
+}
+
+/// #450: what a switch does with the sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskSound {
+    /// Not named: the rule ([`held_after`]).
+    ByRule,
+    /// The sound follows the picture.
+    Follow,
+    /// The sound of this playlist, held.
+    Hold(i64),
+}
+
+/// #450: the sound held after a switch, `held` before it. Not named, it
+/// stays held only when the picture stays or goes to a presentation (photos
+/// under music); any other source brings its own sound.
+pub fn held_after(ask: Ask, held: Option<i64>, to_presentation: bool) -> Option<i64> {
+    match ask.sound {
+        AskSound::Hold(sound) => Some(sound),
+        AskSound::Follow => None,
+        AskSound::ByRule => held.filter(|_| ask.source.is_none() || to_presentation),
+    }
+}
+
+/// Switch `SP-program` (`POST /api/v1/program/cut`, which validated the
+/// sources: known playlists, the share while a sharer is connected, or
 /// Blank), under the bus's `switch_order`:
 /// - a playlist is cut, published with its catalog scene;
 /// - one whose catalog names no scene is REFUSED ([`cut_scene`]: inactive,
-///   or no / a shared NDI output name; #221 ROZHODNUTÉ 6022247729);
+///   or no / a shared NDI output name; #221 ROZHODNUTÉ 6022247729), and
+///   #450 so is its sound alone;
 /// - -3 ("Zdieľanie NB") is cut with no scene, which the resolver names;
-/// - -2 (Blank, #245) is cut with the scene `Blank`.
+/// - -2 (Blank, #245) is cut with the scene `Blank`;
+/// - #450: the sound goes where [`held_after`] says.
 ///
-/// cg OBS is told nothing. Returns the program state of THIS cut (a later
-/// switch may already run when the caller reads the bus). `Err` when the cut
-/// is refused, or the playlists could not be read or the source could not be
-/// persisted: then nothing was cut.
-pub async fn switch_source(
+/// cg OBS is told nothing. Returns the program state of THIS switch (a later
+/// one may already run when the caller reads the bus). `Err` when it is
+/// refused, or the playlists could not be read or the choice could not be
+/// persisted: then nothing was switched.
+pub async fn switch_program(
     pool: &SqlitePool,
     bus: &ProgramBus,
-    source: i64,
+    ask: Ask,
 ) -> Result<ProgramStatus, SourceError> {
     let _order = bus.switch_order().lock().await;
-    let label = match source {
+    let catalog = load_catalog(pool).await.map_err(unread)?;
+    let picture = match ask.source {
+        None => None,
         // #360: the screen share has no catalog scene.
-        PROGRAM_SHARE_ID => Some((PROGRAM_SHARE_LABEL, None)),
-        PROGRAM_BLANK_ID => Some((PROGRAM_BLANK_LABEL, Some(PROGRAM_BLANK_LABEL))),
-        _ => None,
+        Some(PROGRAM_SHARE_ID) => Some((PROGRAM_SHARE_ID, None)),
+        Some(PROGRAM_BLANK_ID) => Some((PROGRAM_BLANK_ID, Some(PROGRAM_BLANK_LABEL.to_string()))),
+        Some(pid) => Some((pid, Some(allowed(&catalog, pid)?.to_string()))),
     };
-    if let Some((name, scene)) = label {
-        return cut(pool, bus, name, source, scene)
-            .await
-            .map_err(SourceError::Store);
+    if let AskSound::Hold(pid) = ask.sound {
+        allowed(&catalog, pid)?;
     }
-    let catalog = match load_catalog(pool).await {
-        Ok(catalog) => catalog,
-        Err(e) => {
-            warn!(source, %e, "program switch: reading the playlists failed — SP-program unchanged");
-            return Err(SourceError::Store(e));
-        }
+    let to_presentation = match ask.source {
+        Some(pid) => is_presentation(pool, pid).await.map_err(unread)?,
+        None => false,
     };
-    let name = match cut_scene(&catalog, source) {
-        Ok(name) => name.to_string(),
-        Err(refusal) => {
-            warn!(
-                source,
-                reason = refusal.reason(),
-                "program switch: a cut to this playlist is refused ({}) — SP-program unchanged",
-                refusal.message()
-            );
-            return Err(SourceError::Refused(refusal));
-        }
-    };
-    cut(pool, bus, &name, source, Some(&name))
-        .await
-        .map_err(SourceError::Store)
-}
-
-/// Persist + cut to `source` (published as on air for `scene`, when there
-/// is one), logged under `name`. A failed persist cuts nothing. Returns the
-/// program state of this cut.
-async fn cut(
-    pool: &SqlitePool,
-    bus: &ProgramBus,
-    name: &str,
-    source: i64,
-    scene: Option<&str>,
-) -> Result<ProgramStatus, sqlx::Error> {
-    match persist_and_cut(pool, bus, source, scene).await {
+    let sound = held_after(ask, bus.on_air_now().sound, to_presentation);
+    let change = Change { picture, sound };
+    match persist_and_change(pool, bus, change.clone()).await {
         Ok(status) => {
             info!(
-                scene = name,
-                source,
+                ?change,
                 cut_boundary_100ns = ?status.cut_boundary_100ns,
-                "program switch: SP-program cut"
+                "program switch: SP-program switched"
             );
             Ok(status)
         }
         Err(e) => {
-            warn!(scene = name, source, %e, "program switch: persisting the program source failed — nothing cut");
-            Err(e)
+            warn!(?change, %e, "program switch: persisting it failed — nothing switched");
+            Err(SourceError::Store(e))
         }
     }
+}
+
+/// The playlists could not be read.
+fn unread(e: sqlx::Error) -> SourceError {
+    warn!(%e, "program switch: reading the playlists failed — SP-program unchanged");
+    SourceError::Store(e)
+}
+
+/// [`cut_scene`], its refusal logged.
+fn allowed(catalog: &SceneCatalog, source: i64) -> Result<&str, SourceError> {
+    cut_scene(catalog, source).map_err(|refusal| {
+        warn!(
+            source,
+            reason = refusal.reason(),
+            "program switch: this playlist is refused ({}) — SP-program unchanged",
+            refusal.message()
+        );
+        SourceError::Refused(refusal)
+    })
+}
+
+async fn is_presentation(pool: &SqlitePool, pid: i64) -> Result<bool, sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM playlists WHERE id = ?")
+        .bind(pid)
+        .fetch_optional(pool)
+        .await?;
+    Ok(kind.as_deref() == Some(PRESENTATION_KIND))
 }
 
 #[cfg(test)]

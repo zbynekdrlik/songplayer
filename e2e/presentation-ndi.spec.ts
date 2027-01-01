@@ -28,7 +28,7 @@ test.afterEach(async ({ request }) => {
   expect(consoleMessages.filter((m) => !ALLOWED_CONSOLE.some((r) => r.test(m)))).toEqual([]);
 });
 
-const ALEX = { source: "ALEX-NB (OBS)", crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null };
+const ALEX = { source: "ALEX-NB (OBS)", crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null, dante: false };
 
 async function stored(request: APIRequestContext) {
   const m = await (await request.get("/__mock/presentations")).json();
@@ -128,7 +128,7 @@ for (const [label, size] of [
     const vban = { stream: "cg-resolume", from: "10.77.9.212", port: 6982 };
     expect((await stored(request))[0].ndi_input).toEqual({ ...cut, vban });
     await request.post("/__mock/ndi-sources", { data: { quiet: true } });
-    await expect(still).toHaveText(`Zvuk VBAN pre „${ALEX.source}“ neprichádza.`);
+    await expect(still).toHaveText(`Zvuk pre „${ALEX.source}“ neprichádza.`);
 
     await tile.getByTestId("presentation-item-menu").click();
     await tile.getByTestId("presentation-item-remove").click();
@@ -144,5 +144,14 @@ for (const [label, size] of [
       source: "",
       vban: { stream: "cg-resolume", from: "", port: 6980 },
     });
+
+    // #449: the same item takes what arrives over Dante: music from Windows.
+    await tile.getByTestId("presentation-item-menu").click();
+    await tile.getByTestId("presentation-item-ndi").click();
+    await field("dante").check();
+    await expect(field("stream"), "one sound at a time").toHaveCount(0);
+    await field("save").click();
+    await expect(editor).toHaveCount(0);
+    expect((await stored(request))[0].ndi_input).toEqual({ ...ALEX, source: "", dante: true });
   });
 }

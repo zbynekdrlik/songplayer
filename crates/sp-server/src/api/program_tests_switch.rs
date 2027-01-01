@@ -1,5 +1,5 @@
 //! #221 L4a: `POST /api/v1/program/cut` goes through the ONE switch path
-//! (`program_switch::switch_source`), through the real axum router: a
+//! (`program_switch::switch_program`), through the real axum router: a
 //! playlist is cut with its catalog scene, -3 with none, the switch waits for
 //! the `switch_order`, and (B4 step 6) cg OBS is told nothing — the API has no
 //! way to cg OBS at all. ROZHODNUTÉ 6022247729: a cut to an inactive playlist
@@ -284,4 +284,81 @@ async fn a_dashboard_cut_waits_for_the_switch_order() {
 
 async fn cut_owned(state: AppState, source: i64) -> (StatusCode, Value) {
     cut(&state, source).await
+}
+
+async fn ask(state: &AppState, body: Value) -> (StatusCode, Value) {
+    call(state.clone(), "POST", "/api/v1/program/cut", Some(body)).await
+}
+
+/// `(source, sound_source, sound_held)` of a program answer.
+fn halves(json: &Value) -> (i64, i64, bool) {
+    (
+        json["source"].as_i64().expect("source"),
+        json["sound_source"].as_i64().expect("sound_source"),
+        json["sound_held"].as_bool().expect("sound_held"),
+    )
+}
+
+/// #450, the owner's case (31.12.2026): the sound of `ytfast` while the
+/// photos are seen, in either order of the clicks; a song ends it.
+#[tokio::test]
+async fn the_sound_of_one_scene_under_the_picture_of_another() {
+    let state = test_state().await;
+    let fast = add_playlist(&state.pool, "fast").await;
+    let slow = add_playlist(&state.pool, "slow").await;
+    let photos = add_playlist(&state.pool, "photos").await;
+    sqlx::query("UPDATE playlists SET kind = 'presentation' WHERE id = ?")
+        .bind(photos)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    // The photos first, then the sound.
+    cut(&state, photos).await;
+    let (status, json) = ask(&state, json!({ "sound": fast })).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(halves(&json), (photos, fast, true));
+    let (_, json) = call(state.clone(), "GET", "/api/v1/program", None).await;
+    assert_eq!(halves(&json), (photos, fast, true));
+    // Another song's scene brings its own sound.
+    let (_, json) = cut(&state, slow).await;
+    assert_eq!(halves(&json), (slow, slow, false));
+    // The sound first, then the photos.
+    ask(&state, json!({ "sound": fast })).await;
+    let (_, json) = cut(&state, photos).await;
+    assert_eq!(halves(&json), (photos, fast, true));
+    assert_eq!(
+        state.program_bus.on_air_now().scene.as_deref(),
+        Some("sp-photos")
+    );
+    // `null` gives the sound back to the picture.
+    let (_, json) = ask(&state, json!({ "sound": null })).await;
+    assert_eq!(halves(&json), (photos, photos, false));
+    // Both at once.
+    let (_, json) = ask(&state, json!({ "source": -2, "sound": fast })).await;
+    assert_eq!(halves(&json), (-2, fast, true));
+    assert_eq!(persisted(&state).await.as_deref(), Some("-2"));
+}
+
+/// #450: a sound is refused by the cut's own rules, and nothing changes.
+#[tokio::test]
+async fn a_sound_nobody_can_hear_is_refused() {
+    let state = test_state().await;
+    let fast = add_playlist(&state.pool, "fast").await;
+    let slow = add_playlist(&state.pool, "slow").await;
+    set_active(&state, slow, false).await;
+    cut(&state, fast).await;
+    let seq = state.program_bus.on_air_now().seq;
+    for (body, refusal) in [
+        (json!({ "sound": slow }), StatusCode::CONFLICT),
+        (
+            json!({ "source": fast, "sound": slow }),
+            StatusCode::CONFLICT,
+        ),
+        (json!({ "sound": 4711 }), StatusCode::NOT_FOUND),
+        (json!({ "sound": -2 }), StatusCode::NOT_FOUND),
+        (json!({}), StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(ask(&state, body.clone()).await.0, refusal, "{body}");
+    }
+    assert_eq!(state.program_bus.on_air_now().seq, seq, "nothing switched");
 }

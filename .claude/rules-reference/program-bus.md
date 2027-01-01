@@ -756,3 +756,25 @@ the pre-roll, the consumer's fills) is built with
 to MAX like any picture, and MAX composes it as Black (`gpu-max.md`, "The
 producer device, the GPU sides on the API, the standby black"). A decoded
 picture that happens to be black is not marked.
+
+## The picture and the sound chosen apart (#450, `program_bus_sound.rs`)
+
+- The bus runs two `ProgramCore`s in production (`ProgramBus::with_audio_ahead`):
+  the picture's (the sender, the margin, `health.cuts`) and the sound's (the
+  `program-audio` queue, and `filled_owned` / `resyncs_owned` /
+  `audio.coalesced`, which the fault ledger reads). `offer` splits each pair;
+  the sound's half holds no picture, so no ring slot is kept for it. A new
+  call on the bus goes to BOTH cores unless it is about the picture alone.
+  `ProgramBus::new()` (tests) has no sound core and keeps the audio in the job.
+- `OnAir.sound` = the HELD sound's source, `None` = it follows the picture.
+  `on_air_set` = the picture's playlist and the held one; the wall owner,
+  titles, lyrics and the restart claim (#414) are the picture's alone.
+  `OnAir::cut_to` names who is re-kicked: the picture of a picture cut, the
+  held sound of a sound-only switch, nobody when it is given back.
+- The rule is `program_switch::held_after`: not named, a held sound stays only
+  under a cut to a presentation. Setting `program_sound`, written at every
+  switch, restored at a start while its playlist names a scene.
+- The post-deploy socket gate pins the control frame's exact fields
+  (`e2e/control-ws-gate.ts` `FIELDS`): a new field goes there too.
+- **Known limit:** the point kept for a crash (#414) is the picture's. After a
+  crash a held sound picks a song anew, also when it was paused.

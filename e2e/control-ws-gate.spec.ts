@@ -7,6 +7,8 @@ const frame = (over: Record<string, unknown> = {}) =>
     type: "program",
     v: 1,
     source: 4,
+    sound_source: 4,
+    sound_held: false,
     fading: false,
     cut_refused: [{ source: 9, reason: "playlist_inactive" }],
     on_air: { playlist_id: 4, video_id: 879, title: "O Come All Ye Faithful" },
@@ -30,6 +32,8 @@ test.describe("control socket gate (#410)", () => {
     expect(shapeFailures(frame({ v: 2 }))).toEqual(["v 2, not 1"]);
     expect(shapeFailures(frame({ source: "4" }))).toEqual(['source "4"']);
     expect(shapeFailures(frame({ source: 4.5 }))).toEqual(["source 4.5"]);
+    expect(shapeFailures(frame({ sound_source: "4" }))).toEqual(['sound_source "4"']);
+    expect(shapeFailures(frame({ sound_held: null }))).toEqual(["sound_held null"]);
     expect(shapeFailures(frame({ fading: undefined }))).toEqual(["fading undefined"]);
     // A field the contract does not name (the retired `previous`, #410).
     expect(shapeFailures(frame({ previous: 7 }))).toEqual(["a field the contract does not name: previous"]);

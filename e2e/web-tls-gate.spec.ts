@@ -67,10 +67,9 @@ test("no name: off and nothing on :443 passes", () => {
   expect(webTlsSummary(off(), NOW)).toBe("name (none), state off, :443 closed");
 });
 
-test("no name: anything that listens or claims to serve fails", () => {
-  expect(webTlsFailures(off({ accepts: true }), NOW)).toEqual([
-    "web_tls_name is empty, but something accepts on :443",
-  ]);
+test("no name: SongPlayer that listens or claims to serve fails, another program on :443 is not ours", () => {
+  // songs-snv: wall-songs serves its own page on :443 (#448).
+  expect(webTlsFailures(off({ accepts: true }), NOW)).toEqual([]);
   expect(webTlsFailures(off({}, { state: "waiting", listening: true }), NOW)).toEqual([
     "web_tls_name is empty, but web_tls.state is waiting",
     "web_tls_name is empty, but web_tls.listening is true",

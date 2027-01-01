@@ -24,6 +24,12 @@ BeforeAll {
 }
 
 Describe 'The files every deploy delivers' {
+    It 'on songs-snv the runner stays off the sound processors, below normal (#448)' {
+        $line = 'start "" /b /wait /belownormal /affinity FF0 cmd.exe /c .\run.cmd'
+        Get-RunnerStartBat -RunnerDir 'C:\actions-runner' -Computer 'songs-snv' | Should -Match ([regex]::Escape($line))
+        Get-RunnerStartBat -RunnerDir 'C:\actions-runner' -Computer 'RESOLUME-PP' | Should -Not -Match 'affinity'
+    }
+
     It 'the bat starts run.cmd in the runner directory' {
         $bat = Get-RunnerStartBat -RunnerDir 'C:\actions-runner'
         $bat | Should -Match ([regex]::Escape('cd /d C:\actions-runner'))

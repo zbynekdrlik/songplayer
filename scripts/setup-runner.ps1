@@ -11,7 +11,7 @@ Write-Host ""
 # --- Check admin ---
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Write-Host "  [!] Not running as admin — scheduled task creation may fail" -ForegroundColor Yellow
+    Write-Host "  [!] Not running as admin - scheduled task creation may fail" -ForegroundColor Yellow
 }
 
 # --- Detect desktop user ---

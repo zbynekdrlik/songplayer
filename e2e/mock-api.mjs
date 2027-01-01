@@ -1158,7 +1158,7 @@ function presWebRows() {
   return [...presPlaying].flatMap(([playlist_id, item]) => {
     if (item.kind === "web") return [row(playlist_id, { web_page: { item_id: item.id, ...webPage } })];
     if (item.kind !== "ndi") return [];
-    return [row(playlist_id, { ndi_input: { item_id: item.id, source: item.ndi_input.source || item.ndi_input.vban.stream, shows: ndiShows, quiet: ndiQuiet } })];
+    return [row(playlist_id, { ndi_input: { item_id: item.id, source: item.ndi_input.source || (item.ndi_input.dante ? "Dante" : item.ndi_input.vban.stream), shows: ndiShows, quiet: ndiQuiet } })];
   });
 }
 // One page is in the hand, as in `web_host/pages.rs`: while a view of it is
@@ -1285,13 +1285,14 @@ app.post("/__mock/ndi-sources", (req, res) => {
   ndiQuiet = req.body?.quiet ?? ndiQuiet;
   res.status(204).end();
 });
-const NDI_ITEM_DEFAULTS = { crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null };
+const NDI_ITEM_DEFAULTS = { crop_left: 0, crop_top: 0, crop_right: 0, crop_bottom: 0, gain_db: 0, vban: null, dante: false };
 /** The input as stored, or null when it was refused. */
 function presNdiInput(body, res) {
   const refuse = (why) => (res.status(400).type("text/plain").send(why), null);
   const known = ["source", ...Object.keys(NDI_ITEM_DEFAULTS)];
   if (typeof body?.source !== "string" || Object.keys(body).some((k) => !known.includes(k))) return refuse("body: bad input");
   const input = { ...NDI_ITEM_DEFAULTS, ...body, source: body.source.trim() };
+  if (input.dante) input.vban = null;
   if (input.vban) {
     const { stream = "", from = "", port = 6980 } = input.vban;
     input.vban = { stream: stream.trim(), from: from.trim(), port };
@@ -1300,7 +1301,7 @@ function presNdiInput(body, res) {
       return refuse("VBAN: názov prúdu má 1 až 16 znakov bez diakritiky, adresa je ako 10.77.9.1 alebo prázdna, port je 1024 až 65535.");
     }
   }
-  if ((!input.source && !input.vban) || input.source.length > 200) return refuse("Zdroj je meno z NDI siete, najviac 200 znakov.");
+  if ((!input.source && !input.vban && !input.dante) || input.source.length > 200) return refuse("Zdroj je meno z NDI siete, najviac 200 znakov.");
   const cuts = [input.crop_left, input.crop_top, input.crop_right, input.crop_bottom];
   if (cuts.some((c) => !Number.isInteger(c) || c < 0 || c > 4096)) return refuse("Orezanie je 0 až 4096 bodov z každej strany.");
   if (!(input.gain_db >= -30 && input.gain_db <= 12)) return refuse("Hlasitosť je −30 až +12 dB.");
@@ -1311,7 +1312,7 @@ app.post("/api/v1/presentations/:id/ndi-inputs", (req, res) => {
   if (!p) return;
   const input = presNdiInput(req.body?.input, res);
   if (!input) return;
-  const title = String(req.body.title ?? "").trim() || input.source || input.vban.stream;
+  const title = String(req.body.title ?? "").trim() || input.source || (input.dante ? "Dante" : input.vban.stream);
   const item = { id: presNext++, video_id: presNext++, kind: "ndi", title, source_name: "", duration_ms: null, ready: true, start_ms: null, end_ms: null, fade_ms: 1000, xfade_ms: null, end_hold: false, fit: "fit", ndi_input: input };
   p.items.push(item);
   res.status(201).json({ item_id: item.id, video_id: item.video_id, title });
@@ -1486,7 +1487,7 @@ function maybeFail(kind, res) {
 app.post("/api/v1/playback/:id/play", (req, res) => {
   if (maybeFail("play", res)) return;
   const pid = Number(req.params.id);
-  const onAir = programState.source === pid;
+  const onAir = programState.source === pid || programState.sound === pid;
   if (onAir) playingOffAir.delete(pid);
   else playingOffAir.add(pid);
   broadcastPlaybackState(pid, onAir ? "Playing" : "WaitingForScene", "Playing");
@@ -3280,7 +3281,8 @@ app.post("/__mock/ndi-health-reset", (_req, res) => {
 // #209 program bus: mirrors the real `GET /api/v1/program` /
 // `POST /api/v1/program/cut` (404 for an unknown playlist). The mock applies a
 // cut at once (the real one lands on the boundary after next).
-let programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
+// `sound` (#450) is the held sound's source, null = it follows the picture.
+let programState = { source: 1, sound: null, previous: null, cuts: 0, transitions: 0, mixed: 0 };
 let programLastCut = null;
 // #215: the mock runs no program sender, so a spec can inject a running fade
 // window (`/__mock/program-transition-active`); cleared by
@@ -3330,6 +3332,9 @@ function programBody() {
   return {
     ndi_name: "SP-program",
     source: programState.source,
+    // #450: the source of the sound, and whether it was chosen apart.
+    sound_source: programState.sound ?? programState.source,
+    sound_held: programState.sound !== null,
     // #221 B4 step 6: SP-program's receiver expectation, as
     // `ndi_health_expect::program_degraded_reason` decides it for a POLLED
     // count (the mock has no unpolled state: its count is always a reading).
@@ -3820,7 +3825,19 @@ app.get("/api/v1/program", (_req, res) => {
   res.json({ ...programBody(), share: shareBody() });
 });
 app.post("/api/v1/program/cut", (req, res) => {
-  const source = Number(req.body?.source);
+  // #450: `sound` = an id (held), null (follows the picture) or left out;
+  // `source` left out = the picture stays.
+  const { source: asked = null, sound } = req.body ?? {};
+  if (asked === null && sound === undefined) {
+    res.status(400).send("name a source or a sound");
+    return;
+  }
+  const source = asked === null ? programState.source : Number(asked);
+  const known = (id) => activePlaylists().some((p) => p.id === id);
+  if (sound !== undefined && sound !== null && !known(sound)) {
+    res.status(404).send("unknown playlist");
+    return;
+  }
   if (source === -3) {
     // #360: the screen share is a source only while a sharer is connected.
     if (!shareSession) {
@@ -3837,14 +3854,23 @@ app.post("/api/v1/program/cut", (req, res) => {
   programLastCut = req.body;
   // #221 ROZHODNUTÉ 6022247729: an inactive or scene-less playlist is
   // refused (409) and nothing changes.
-  const refusal = source === -2 || source === -3 ? null : cutRefusal(source);
+  const refusal =
+    (asked === null || source === -2 || source === -3 ? null : cutRefusal(source)) ??
+    (sound ? cutRefusal(sound) : null);
   if (refusal !== null) {
     res.status(409).json({ reason: refusal, error: CUT_REFUSAL_TEXT[refusal] });
     return;
   }
+  // The server's `program_switch::held_after`.
+  const toPresentation = activePlaylists().find((p) => p.id === source)?.kind === "presentation";
+  const keeps = asked === null || toPresentation;
+  const held = sound !== undefined ? sound : keeps ? programState.sound : null;
+  programState = { ...programState, sound: held };
+  if (held !== null && playingOffAir.delete(held)) broadcastPlaybackState(held, "Playing", "Playing");
   if (programState.source !== source) {
     programState = {
       source,
+      sound: held,
       previous: programState.source,
       cuts: programState.cuts + 1,
       transitions: programState.transitions + 1,
@@ -3915,7 +3941,7 @@ app.get("/__mock/program-last-cut", (_req, res) => {
   res.json({ body: programLastCut });
 });
 app.post("/__mock/program-reset", (_req, res) => {
-  programState = { source: 1, previous: null, cuts: 0, transitions: 0, mixed: 0 };
+  programState = { source: 1, sound: null, previous: null, cuts: 0, transitions: 0, mixed: 0 };
   playingOffAir.clear();
   programLastCut = null;
   programActiveWindow = null;
