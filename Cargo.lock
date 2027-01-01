@@ -2675,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "sp-cast"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "mutants",
  "serde_json",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "sp-decoder"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "crossbeam-channel",
  "mutants",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "sp-gpu"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "cc",
  "mutants",
@@ -2723,7 +2723,7 @@ dependencies = [
 
 [[package]]
 name = "sp-keeper"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "mutants",
  "serde",
@@ -2735,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "sp-ndi"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "libloading",
  "mutants",
@@ -2745,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "sp-recorder"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "mutants",
  "serde",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "sp-server"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "sp-web"
-version = "1.8.1"
+version = "1.9.0-dev.1"
 dependencies = [
  "mutants",
  "reqwest",
