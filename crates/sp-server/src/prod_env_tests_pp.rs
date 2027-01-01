@@ -21,8 +21,8 @@ use super::super::{Check, EnvFacts, status_of, verdict};
 /// PP's `Ethernet 4` (`PnPDeviceID`, 11.11.2026).
 const PP_RTL8156: &str = r"USB\VID_0BDA&PID_8156\4F1300131B";
 
-/// Realtek's driver the standard allows (resolume-snv, and PP since #337).
-const REALTEK: (&str, &str) = ("rtucx22x64.sys", "11.19.602.2025");
+/// Realtek's driver the standard allows (#456).
+const REALTEK: (&str, &str) = ("rtu56cx22x64.sys", "1156.22.113.2026");
 
 /// Microsoft's inbox driver PP ran on 11.11.2026 (the standard names it bad).
 const INBOX: (&str, &str) = ("rtucx21x64.sys", "11.4.211.2022");

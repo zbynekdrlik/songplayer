@@ -198,24 +198,26 @@ fn facts(hardware_id: &str, file: &str, version: &str) -> DriverFacts {
 }
 
 /// #337: PP's Dante leg ran Microsoft's inbox `rtucx21x64` 11.4.211.2022;
-/// the file names it bad and wants `rtucx22x64` 11.19.602.2025 or newer.
+/// the file names it bad. #456: Realtek's 11.19 loses Dante packets under
+/// load, the file wants `rtu56cx22x64` 1156.22.113.2026 or newer.
 #[test]
 fn the_driver_is_judged_by_the_files_rule() {
     let std = embedded().unwrap();
     assert_eq!(
-        std.driver(&facts(RTL8156, "rtucx22x64.sys", "11.19.602.2025")),
+        std.driver(&facts(RTL8156, "rtu56cx22x64.sys", "1156.22.113.2026")),
         DriverCheck::Holds
     );
     let wanted = std.wanted_driver(RTL8156).unwrap();
     assert!(
-        wanted.contains("rtucx22x64.sys 11.19.602.2025 alebo novší"),
+        wanted.contains("rtu56cx22x64.sys 1156.22.113.2026 alebo novší"),
         "{wanted}"
     );
     for (file, version) in [
         ("rtucx21x64.sys", "11.4.211.2022"),
-        ("rtucx22x64.sys", "11.18.0.0"),
+        ("rtucx22x64.sys", "11.19.602.2025"),
+        ("rtu56cx22x64.sys", "1156.21.0.0"),
         ("other.sys", "99.0"),
-        ("rtucx22x64.sys", ""),
+        ("rtu56cx22x64.sys", ""),
     ] {
         assert_eq!(
             std.driver(&facts(RTL8156, file, version)),

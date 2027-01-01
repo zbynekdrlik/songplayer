@@ -26,7 +26,7 @@ BeforeAll {
     # pinned crate's file (prod_env_audio_wired_tests.rs).
     $script:NicStandardPath = Join-Path $script:FixtureDir 'nic-standard.json'
     $script:NicStandard = Read-ProdPcNicStandard -Source $script:NicStandardPath
-    $script:Rtl8156Drivers = 'ovladac rtucx22x64.sys 11.19.602.2025 alebo novsi / rtu56cx22x64.sys 1156.22.113.2026 alebo novsi (RTL8156B)'
+    $script:Rtl8156Drivers = 'ovladac rtu56cx22x64.sys 1156.22.113.2026 alebo novsi (RTL8156B)'
 
     # A fixture's facts with the standard the plan judges by.
     function Read-Fixture {
