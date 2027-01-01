@@ -93,6 +93,13 @@ function phaseInRefresh(settingUs: number, periodUs: number): number {
   return periodUs > 0 ? Math.floor(settingUs % periodUs) : settingUs;
 }
 
+/** How far before its phase a median start may read: 1 us for each refresh the
+ *  setting counts over. `vblank_period_ns` is an estimate that moves by some
+ *  0.2 us, and each of those refreshes carries its error (#448, 240 Hz). */
+function estimateSlackUs(settingUs: number, periodUs: number): number {
+  return periodUs > 0 ? Math.floor(settingUs / periodUs) : 0;
+}
+
 /** A slot is picked anew when the drift between the display and SongPlayer's 30 fps carries the lead out of its window. With
  *  Arena at 16.669 ms a frame that is once per 110-155 s, and a step of its
  *  clock can bring one forward: 14 in 25 minutes of undisturbed playback, two
@@ -180,7 +187,7 @@ export function maxGateFailures(
   // setting modulo the refresh: SNV's 19 ms = 2333 us at 16 666.7 us.
   const periodUs = second.vblank_period_ns / 1_000;
   const want = phaseInRefresh(setting, periodUs);
-  if (phase < want || phase > want + SEND_PHASE_SLACK_US) {
+  if (phase < want - estimateSlackUs(setting, periodUs) || phase > want + SEND_PHASE_SLACK_US) {
     const into = want === setting ? "" : ` (${want} us into the refresh)`;
     failures.push(
       `the Spout sends start ${phase} us after the vblank (median), not at the ${setting} us phase${into}`,
@@ -190,7 +197,10 @@ export function maxGateFailures(
     const composed = second.compose_phase_us_p50;
     const composeSetting = second.compose_phase_us;
     const composeWant = phaseInRefresh(composeSetting, periodUs);
-    if (composed < composeWant || composed > composeWant + COMPOSE_PHASE_SLACK_US) {
+    if (
+      composed < composeWant - estimateSlackUs(composeSetting, periodUs) ||
+      composed > composeWant + COMPOSE_PHASE_SLACK_US
+    ) {
       const into = composeWant === composeSetting ? "" : ` (${composeWant} us into the refresh)`;
       failures.push(
         `the MAX composes start ${composed} us after the vblank (median), not at the ${composeSetting} us compose phase${into}`,

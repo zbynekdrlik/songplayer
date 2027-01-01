@@ -1252,7 +1252,7 @@ dark output, #243), the median start after the vblank
 1 500 µs], #251: while `vblank_state` is `ticking`, the median compose
 start (`compose_phase_us_p50`) in [`compose_phase_us`, +
 `COMPOSE_PHASE_SLACK_US` 1 500 µs] (both read modulo the refresh,
-`phaseInRefresh`; `compose_late` is logged, not gated), and
+`phaseInRefresh`, 1 µs lower for each refresh it counts over; `compose_late` is logged, not gated), and
 `slot_repicks` +1 at most (`MAX_SLOT_REPICKS`). The
 first read comes after the first boundary went out, so the build's own
 time never counts. A coalesce can also come from the PROGRAM: after a
