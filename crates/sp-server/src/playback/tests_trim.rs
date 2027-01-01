@@ -214,6 +214,8 @@ async fn the_bar_shows_the_start_the_paused_picture_and_a_paused_seek() {
     engine.pipelines.get_mut(&7).unwrap().cancel_title_timers();
 }
 
+#[path = "tests_lone_sound.rs"]
+mod lone_sound;
 #[path = "tests_slideshow.rs"]
 mod slideshow;
 
