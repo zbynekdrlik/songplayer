@@ -175,6 +175,22 @@ fn a_policy_is_on_only_as_a_dword_of_one() {
     assert_eq!(errors, ["p could not be read (error 5)"]);
 }
 
+/// songs-snv, 1.1.2027: dasio keeps the MMCSS service off there, and the
+/// dashboard warned for good about a value nothing reads.
+#[test]
+fn mmcss_switched_off_has_no_values_to_judge() {
+    let problems = |start: RegValue| {
+        let mut reg = pp();
+        reg.set(MMCSS_PROFILE, "SystemResponsiveness", RegValue::Dword(10));
+        reg.set(r"SYSTEM\CurrentControlSet\Services\MMCSS", "Start", start);
+        crate::prod_env::audio::mmcss_problems(&mmcss(&reg, &mut Vec::new())).len()
+    };
+    assert_eq!(problems(RegValue::Dword(4)), 0, "disabled");
+    for start in [RegValue::Dword(2), RegValue::Absent, RegValue::Failed(5)] {
+        assert_eq!(problems(start), 1, "runs, or nobody knows");
+    }
+}
+
 #[test]
 fn mmcss_reads_its_values_and_says_why_one_cannot_be() {
     let mut errors = Vec::new();
