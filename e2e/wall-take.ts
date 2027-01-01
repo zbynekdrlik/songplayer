@@ -35,7 +35,6 @@ export interface OnAirItem {
 
 export interface ProgramRead {
   max?: {
-    arena?: { grid: string; period_ns: number };
     send_late: number;
     coalesced: number;
     send_at_us_p50: number;
@@ -97,7 +96,7 @@ interface Take {
 }
 
 /** One Spout take of `sender` on `fps`'s clip, so two can read the same span. */
-function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take> {
+function take(sender: string, fps: number): Promise<Take> {
   const args = [
     READER,
     "--fps",
@@ -108,7 +107,6 @@ function take(sender: string, fps: number, onArenasClock: boolean): Promise<Take
     REFRESH_HZ,
     "--seconds",
     String(TAKE_S),
-    ...(onArenasClock ? ["--moving-clock"] : []),
   ];
   return new Promise((resolve) => {
     const child = spawn(PYTHON, args, {
@@ -145,7 +143,6 @@ function logTake(label: string, result: Take): void {
       `boundaries ${r?.boundaries ?? "-"}, judged ${r?.refreshes?.judged ?? "-"}, ` +
       `uneven ${r?.refreshes?.uneven ?? "-"} ${JSON.stringify(r?.refreshes?.uneven_boundaries ?? [])}, ` +
       `unresolved ${r?.refreshes?.unresolved ?? "-"}, inconsistent ${r?.refreshes?.inconsistent ?? "-"}, ` +
-      `clock moves ${r?.refreshes?.clock_moves ?? "-"}, ` +
       `unverified steps ${r?.unverified?.steps ?? "-"}, ` +
       `jumps back ${r?.jumps_back ?? "-"}, ` +
       `lost ${r?.lost_frames ?? "-"}, lost boundaries ${r?.lost_boundaries ?? "-"} ` +
@@ -214,17 +211,14 @@ export async function senderTake(
   clip: { name: string; fps: number },
 ): Promise<string[]> {
   const before = await program(request);
-  const onArenasClock = before.max?.arena?.grid === "arena";
-  const input = await take(INPUT_SENDER, clip.fps, onArenasClock);
+  const input = await take(INPUT_SENDER, clip.fps);
   const after = await program(request);
-  const arena = after.max?.arena;
   const late = lateSteps(after) - lateSteps(before);
-  const arenaPeriodNs = onArenasClock && arena?.grid === "arena" ? arena.period_ns : null;
-  console.log(`wall frames ${clip.name} sender: Arena's period ${arenaPeriodNs} ns, late or dropped at the sender ${late}`);
+  console.log(`wall frames ${clip.name} sender: late or dropped at the sender ${late}`);
   logTake(`${clip.name} sender`, input);
   const label = `${clip.name} sender`;
   return [
-    ...wallFramesFailures(label, input.code, input.report, arenaPeriodNs, late),
+    ...wallFramesFailures(label, input.code, input.report, late),
     ...landedLateFailures(label, Number(REFRESH_HZ), after.max!),
   ];
 }

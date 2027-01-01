@@ -35,7 +35,11 @@
 //!   per drift cycle); the hysteresis keeps a step of Arena's clock at the
 //!   window's edge from picking back and forth.
 //!
-//! No grid (no tracker, or its output stalled) → the constant lead
+//! #448: this holds only where a boundary lasts a whole number of refreshes
+//! ([`holds_a_boundary`]). At 165 Hz it lasts 5.5: the slots themselves would
+//! make the pictures uneven, so such a display paces nothing.
+//!
+//! No grid (no tracker, its output stalled, such a rate) → the constant lead
 //! (`program_max_send::send_due`) and the compose at once. #243: the
 //! tracker also says WHY (`sp_gpu::VblankState`, `max.vblank_state`);
 //! [`vblank_log`] decides the one WARN where the output stops ticking and
@@ -44,6 +48,8 @@
 use std::time::{Duration, Instant};
 
 use sp_gpu::{VblankGrid, VblankState};
+
+use sp_core::genlock::GENLOCK_GRID_FPS;
 
 use crate::playback::program_max_send::send_due;
 
@@ -74,6 +80,17 @@ pub fn compose_offset(
     let short = budget.as_nanos().saturating_sub(gap);
     let k = gap + short.div_ceil(period) * period;
     Duration::from_nanos(u64::try_from(k).unwrap_or(u64::MAX))
+}
+
+/// How long a program boundary lasts, ns.
+const BOUNDARY_NS: u128 = 1_000_000_000 / GENLOCK_GRID_FPS as u128;
+
+/// #448: whether a boundary lasts a whole number of the grid's refreshes, to
+/// less than a tenth of one (59.94 Hz: 2.00; 75 Hz: 2.5; 165 Hz: 5.5).
+pub fn holds_a_boundary(grid: &VblankGrid) -> bool {
+    let period = grid.period.as_nanos().max(1);
+    let over = BOUNDARY_NS % period;
+    over.min(period - over) * 10 < period
 }
 
 /// The display refresh Arena renders in, as the `program-max` thread reads
@@ -113,18 +130,22 @@ impl VblankSource for sp_gpu::VblankTracker {
 pub enum VblankLog {
     /// It turned `not_ticking`: one WARN, the sends go at the constant lead.
     StoppedTicking,
-    /// It left `not_ticking`: one INFO.
+    /// It turned `other_rate` (#448): one INFO, the constant lead too.
+    OtherRate,
+    /// It left `not_ticking` or `other_rate`: one INFO.
     TicksAgain,
 }
 
 /// The log line for the state going from `before` (`None`: none recorded
-/// yet) to `now`: only entering and leaving `not_ticking` is logged.
+/// yet) to `now`: only entering and leaving a state that paces nothing
+/// (`not_ticking`, `other_rate`) is logged.
 pub fn vblank_log(before: Option<VblankState>, now: VblankState) -> Option<VblankLog> {
-    let was_dark = before == Some(VblankState::NotTicking);
-    let is_dark = now == VblankState::NotTicking;
-    match (was_dark, is_dark) {
-        (false, true) => Some(VblankLog::StoppedTicking),
-        (true, false) => Some(VblankLog::TicksAgain),
+    use VblankState::{NotTicking, OtherRate};
+    match (before, now) {
+        (Some(NotTicking), NotTicking) | (Some(OtherRate), OtherRate) => None,
+        (_, NotTicking) => Some(VblankLog::StoppedTicking),
+        (_, OtherRate) => Some(VblankLog::OtherRate),
+        (Some(NotTicking | OtherRate), _) => Some(VblankLog::TicksAgain),
         _ => None,
     }
 }

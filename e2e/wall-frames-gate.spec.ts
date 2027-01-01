@@ -14,9 +14,7 @@ import {
   EXIT_INCOMPLETE,
   EXIT_NOTHING_DECODED,
   EXIT_USAGE,
-  MAX_CLOCK_MOVES,
   WallFramesReport,
-  arenaLostRefreshes,
   wallFramesFailures,
 } from "./wall-frames-gate";
 
@@ -162,37 +160,37 @@ test("where the sender's own clock is read, it decides what the reader left open
   const take = { ...clean(), verdict: "incomplete" as const };
   take.refreshes = { judged: 1175, uneven: 0, unresolved: 24 };
   expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take)).toHaveLength(1);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 3)).toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, null, 4)).toEqual([
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, 3)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, take, 4)).toEqual([
     "wall-25: 4 late step(s) on SongPlayer's own clock beside 0 slip(s) read (at most 3 in all), 24 boundary(ies) unresolved",
   ]);
   const slip = oneSlip();
   slip.refreshes!.unresolved = 33;
   expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip)).toHaveLength(1);
-  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, null, 2)).toEqual([]);
-  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, null, 3)).not.toEqual([]);
+  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, 2)).toEqual([]);
+  expect(wallFramesFailures("wall-30", EXIT_DEFECTS, slip, 3)).not.toEqual([]);
 });
 
 test("the sender's own clock excuses nothing else (#272)", () => {
   const take = { ...clean(), verdict: "defects" as const };
   take.refreshes = { judged: 1175, uneven: 0, unresolved: 24 };
-  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, { ...take, lost_frames: 1 }, null, 0)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, { ...take, lost_frames: 1 }, 0)).toHaveLength(1);
   // Four slips the reader is sure of fail, whatever the clock says.
   take.refreshes = { judged: 1000, uneven: 8, unresolved: 200, uneven_boundaries: held(8, 9, 708, 709, 900, 901, 1000, 1001) };
-  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, take, null, 0)).not.toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, take, 0)).not.toEqual([]);
 });
 
 test("a busy GPU leaves many boundaries to the sender's own clock (#272, PP run 52454545993)", () => {
   // resolume-pp, 29.12.2026, beside 0, 1 and 2 more readers: 10-28, 66-79 and 346-356 of 1201 open.
   const take = { ...clean(), verdict: "incomplete" as const };
   take.refreshes = { judged: 843, uneven: 0, unresolved: 356 };
-  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 0)).toEqual([]);
-  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 4)).toHaveLength(1);
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, 0)).toEqual([]);
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, 4)).toHaveLength(1);
   expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take)).toHaveLength(1);
   // Under the reader's own floor it says too little.
   take.refreshes = { judged: 299, uneven: 0, unresolved: 900 };
-  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, null, 0)).toHaveLength(1);
+  expect(wallFramesFailures("wall-30", EXIT_INCOMPLETE, take, 0)).toHaveLength(1);
 });
 
 test("a boundary the reader timed against itself is one slip on the sender's own clock (#448)", () => {
@@ -202,10 +200,10 @@ test("a boundary the reader timed against itself is one slip on the sender's own
     take.refreshes = { judged: 1172, uneven: 0, unresolved: 26, inconsistent };
     return take;
   };
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(1), null, 0)).toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), null, 0)).toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), null, 1)).toHaveLength(1);
-  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(4), null, 0)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(1), 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), 0)).toEqual([]);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(3), 1)).toHaveLength(1);
+  expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(4), 0)).toHaveLength(1);
   expect(wallFramesFailures("wall-25", EXIT_INCOMPLETE, contradictory(1))).toHaveLength(1);
 });
 
@@ -383,130 +381,4 @@ function unevenSlips(slips: number): { boundary: number; refreshes: number }[] {
 test("four slips, or one beside a contradictory boundary, fail the sender (#285)", () => {
   expect(wallFramesFailures("wall-25", EXIT_DEFECTS, slipTake(4, 0))).not.toEqual([]);
   expect(wallFramesFailures("wall-25", EXIT_DEFECTS, slipTake(1, 1))).not.toEqual([]);
-});
-
-
-/** #272, 23.12.2026: the sends follow Arena's clock, which steps. */
-function movedTake(clockMoves: number, slips = 0): WallFramesReport {
-  const report = slips > 0 ? slipTake(slips, 0) : clean();
-  report.refreshes = { ...report.refreshes!, clock_moves: clockMoves };
-  return report;
-}
-
-test("a few steps of the clock the sends follow pass, alone or beside slips (#272)", () => {
-  expect(MAX_CLOCK_MOVES).toBe(4);
-  expect(wallFramesFailures("wall-25", EXIT_CLEAN, movedTake(4))).toEqual([]);
-  expect(wallFramesFailures("wall-25", EXIT_DEFECTS, movedTake(4, 3))).toEqual([]);
-});
-
-test("sends that move again and again fail, clean verdict or not (#272)", () => {
-  for (const [code, report] of [
-    [EXIT_CLEAN, movedTake(5)],
-    [EXIT_DEFECTS, movedTake(5, 1)],
-  ] as const) {
-    const failures = wallFramesFailures("wall-25", code, report);
-    expect(failures.join()).toContain("moved 5 times");
-  }
-});
-
-/** #272 (the owner, 26.12.2026): the slips Arena's lost refreshes make are taken
- *  off; SongPlayer keeps its three. */
-test.describe("the refreshes Arena lost in a take", () => {
-  /** Arena's period at 59.854 Hz, CI 51855372808. */
-  const SLOW = 16_707_321;
-  /** Boundaries far apart, held as `refreshes` says. */
-  const lone = (...refreshes: number[]): WallFramesReport => {
-    const report = oneSlip();
-    report.refreshes!.uneven = refreshes.length;
-    report.refreshes!.uneven_boundaries = refreshes.map((r, i) => ({
-      boundary: 100 + 50 * i,
-      refreshes: r,
-    }));
-    return report;
-  };
-  const verdict = (report: WallFramesReport) =>
-    wallFramesFailures("wall-30", EXIT_DEFECTS, report, SLOW);
-  const short = (n: number): number[] => Array(n).fill(1);
-
-  test("each makes one lone short hold, taken off beside SongPlayer's three", () => {
-    expect(arenaLostRefreshes(lone(...short(5)))).toBe(5); // wall-25, CI 51855372808
-    expect(verdict(lone(...short(5)))).toEqual([]);
-    expect(verdict(lone(...short(16)))).toEqual([]);
-  });
-
-  test("a long hold for a short one is no lost refresh: wall-30 of CI 51855372808 fails", () => {
-    const take = lone(3, 1, 3, 1, 3, 1);
-    expect(arenaLostRefreshes(take)).toBe(0);
-    expect(verdict(take)).toEqual([
-      "wall-30: JUDDER: 6 of 1166 judged boundaries were held the wrong number of refreshes",
-    ]);
-  });
-
-  test("SongPlayer's own slips still count beside Arena's", () => {
-    // Five of Arena's and one long with one short of SongPlayer's: two slips.
-    expect(verdict(lone(3, ...short(6)))).toEqual([]);
-    // Two pairs: four slips, one too many.
-    expect(verdict(lone(3, 3, ...short(7)))).toEqual([
-      "wall-30: JUDDER: 9 of 1166 judged boundaries were held the wrong number of refreshes (9 slips, 5 of them Arena's lost refreshes, at most 3 of SongPlayer's)",
-    ]);
-  });
-
-  test("pairs of neighbours are SongPlayer's, however slow Arena is", () => {
-    const report = oneSlip();
-    report.refreshes!.uneven = 13;
-    report.refreshes!.uneven_boundaries = [
-      ...held(700, 701, 750, 751, 800, 801, 850, 851),
-      ...short(5).map((refreshes, i) => ({ boundary: 900 + 50 * i, refreshes })),
-    ];
-    expect(arenaLostRefreshes(report)).toBe(5);
-    expect(verdict(report)).toHaveLength(1);
-  });
-
-  test("two short holds side by side are not taken off", () => {
-    const report = oneSlip();
-    report.refreshes!.uneven = 8;
-    report.refreshes!.uneven_boundaries = [100, 101, 200, 201, 300, 301, 400, 401].map(
-      (boundary) => ({ boundary, refreshes: 1 }),
-    );
-    expect(arenaLostRefreshes(report)).toBe(0);
-    expect(verdict(report)).toHaveLength(1);
-  });
-
-  test("on the display's grid nothing is taken off", () => {
-    expect(wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(4)))).toHaveLength(1);
-  });
-
-  test("no more than Arena's own rate over two minutes can explain", () => {
-    const at = (hz: number, n: number) =>
-      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / hz);
-    // An Arena that loses nothing explains one at most (the rounding).
-    expect(at(60, 4)).toEqual([]);
-    expect(at(60, 5)).toHaveLength(1);
-    // 59.98 Hz: 2.4 in the 120 s of the fit, so 3 in the take.
-    expect(at(59.98, 6)).toEqual([]);
-    expect(at(59.98, 7)).toHaveLength(1);
-  });
-
-  test("no more than Arena's own output may hold", () => {
-    const at = (n: number) =>
-      wallFramesFailures("wall-30", EXIT_DEFECTS, lone(...short(n)), 1e9 / 59.5);
-    expect(at(23)).toEqual([]);
-    expect(at(24)).toHaveLength(1);
-  });
-
-  test("a boundary nobody could resolve may be the long one to a short", () => {
-    const report = lone(...short(3));
-    report.refreshes!.unresolved = 3;
-    expect(arenaLostRefreshes(report)).toBe(0);
-    expect(verdict(report)).toHaveLength(1);
-  });
-
-  test("a picture replaced at once was never shown: SongPlayer's", () => {
-    expect(arenaLostRefreshes(lone(0, 0, 0, 0))).toBe(0);
-    expect(verdict(lone(0, 0, 0, 0))).toHaveLength(1);
-  });
-
-  test("lost refreshes excuse no stall", () => {
-    expect(verdict(lone(4, ...short(5)))).toHaveLength(1);
-  });
 });

@@ -82,8 +82,6 @@ use crate::playback::program_max_vblank::{Aligned, VblankLog, vblank_log};
 use crate::playback::program_video_quiet::{VideoQuiet, VideoQuietStatus};
 use crate::playback::submit_handoff::{HandoffOutcome, SubmitQueue};
 
-#[path = "program_max_arena.rs"]
-pub mod arena;
 #[path = "program_max_fhd.rs"]
 mod fhd;
 pub use fhd::{FHD_OFF_MAX, FHD_OFF_SETTING, FhdStatus, fhd_off_reason, load_fhd_enabled};
@@ -257,7 +255,8 @@ pub struct MaxStatus {
     /// start).
     pub vblank_output: Option<String>,
     /// #243: that output's state at the last boundary — `measuring`,
-    /// `ticking`, `not_ticking` (its waits do not wait: a dark panel) —
+    /// `ticking`, `not_ticking` (its waits do not wait: a dark panel),
+    /// `other_rate` (#448: 30 fps does not divide its refresh) —
     /// `None` with no tracker.
     pub vblank_state: Option<&'static str>,
     /// The last boundary was sent on that output's refresh grid (else at
@@ -315,8 +314,6 @@ pub struct MaxStatus {
     /// #239: the `SP-program` Spout sender (1920×1080) the thread runs next
     /// to MAX.
     pub fhd: FhdStatus,
-    /// #272: the grid the phases above count on, and Arena's own frames.
-    pub arena: arena::ArenaStatus,
     /// #251 step 4: the `SP-program` video side's quiet window.
     pub video_quiet: VideoQuietStatus,
 }
@@ -445,8 +442,6 @@ pub struct MaxOut {
     pub video: VideoQuiet,
     /// #279 P1b: NDI's read-back pictures and NDI's telemetry.
     pub ndi: NdiFeed,
-    /// #272: Arena's own frames, the grid the sends follow.
-    pub arena: arena::ArenaClock,
     /// Tests: run inside every offer, before its lock — what the program
     /// thread has done by then.
     #[cfg(test)]
@@ -532,7 +527,6 @@ impl MaxOut {
             fhd: Mutex::new(fhd::FhdStats::new()),
             video: VideoQuiet::default(),
             ndi: NdiFeed::default(),
-            arena: arena::ArenaClock::default(),
             #[cfg(test)]
             on_offer: Mutex::new(None),
         }
@@ -671,7 +665,6 @@ impl MaxOut {
 
     /// When a sent boundary went out ([`SendTiming`]).
     pub fn record_send_timing(&self, timing: SendTiming) {
-        self.arena.sent(timing.started);
         let mut stats = self.lock_stats();
         stats.send_at.push(timing.at_us);
         if timing.late {
@@ -851,7 +844,6 @@ impl MaxOut {
             adapter,
             list_holder,
             fhd: self.fhd_status(fhd_enabled, enabled),
-            arena: self.arena.status(Instant::now()),
             video_quiet: self.video.status(Instant::now()),
         }
     }
@@ -908,8 +900,6 @@ pub async fn start_max(pool: SqlitePool, max: Arc<MaxOut>, shutdown: &broadcast:
         shutdown.subscribe(),
         MAX_SETTINGS_POLL,
     ));
-    #[cfg(windows)]
-    arena::start(max.clone(), shutdown);
     #[cfg(windows)]
     spawn_max_thread(max);
     #[cfg(not(windows))]

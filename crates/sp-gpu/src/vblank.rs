@@ -95,6 +95,10 @@ pub enum VblankState {
     /// present (dark, off: its waits return at once), its waits fail, or
     /// its period is no display's. The sends go at the constant lead.
     NotTicking,
+    /// It ticks at a rate the program's boundaries do not divide (#448:
+    /// 165 Hz); the pacer says so, not the tracker. The sends go at the
+    /// constant lead.
+    OtherRate,
 }
 
 impl VblankState {
@@ -104,6 +108,7 @@ impl VblankState {
             Self::Measuring => "measuring",
             Self::Ticking => "ticking",
             Self::NotTicking => "not_ticking",
+            Self::OtherRate => "other_rate",
         }
     }
 }

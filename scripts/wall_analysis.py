@@ -73,10 +73,6 @@ EPS = 1e-6
 # At a loop seam a boundary may be held this long (the new play's open)
 # before the hold is a stall; the report gives the longest seam hold.
 SEAM_HOLD_S = 1.0
-# The polls and receives beside a boundary may be this late together and its
-# nearest count still counts (``late_by``). Measured 26.12.2026: the late polls
-# are 5 ms; at half a refresh the instants' own error hid 1 real slip in 30.
-LATE_MAX_S = 0.0067
 # dxcam: a picture whose poll came within this share of a refresh after the
 # poll before it is timed to its present (check_present_rate). Two instants, each
 # at most a quarter late, are off by under a quarter together: their interval
@@ -86,10 +82,6 @@ TIMED_SHARE = 0.25
 # its nominal rate (60 for a 60/1.001 wall, 0.1 %); dxcam's measured
 # present rate must agree to it (check_present_rate).
 RATE_TOLERANCE = 0.0015
-# A moving clock (sends on Arena's own frames, #272) may run this share slower
-# than --refresh-hz: 59.5 of 60 Hz, where Arena loses 20 refreshes in the gate's
-# 40 s take. The same floor is ARENA_SLOWEST in e2e/wall-frames-gate.ts.
-MOVING_CLOCK_SLOWEST = 0.5 / 60
 # How far a dxcam stamp may be off. A picture's poll is stamped before its
 # grab and its acquire window closed after it (``Timing.late``): the frame
 # was on screen inside that window, never assumed at the stamp (review round
@@ -331,8 +323,7 @@ class Timing:
     """When the capture looked (see ``analyse``): ``times`` ``None`` = one
     sample per refresh; ``blind`` each picture's blind span; ``error`` how
     far one capture instant may be off; ``locked`` each picture one wall
-    refresh (its instants on the refreshes); ``moving`` the pictures are
-    sent on a clock of their own that steps (``analyse``)."""
+    refresh (its instants on the refreshes)."""
 
     times: list[float] | None
     blind: list[float] | None
@@ -341,7 +332,6 @@ class Timing:
     span: tuple[float, float] | None
     error: float = 0.0
     late: list[float] | None = None
-    moving: bool = False
 
     def by(self, k: int) -> float:
         """An instant at or after picture ``k``'s content was on screen:
@@ -494,7 +484,6 @@ def analyse(
     locked: bool = False,
     late: list[float] | None = None,
     time_error: float = POLL_TIME_ERROR,
-    moving_clock: bool = False,
 ) -> dict:
     """The report of a capture of the ``fps`` clip (see the module doc).
 
@@ -505,11 +494,8 @@ def analyse(
     and end (default: its first and last picture); ``late`` each dxcam
     picture's acquire window after its time; ``locked`` whether each
     recorded picture is one wall refresh; ``time_error`` how far a present's
-    instant may be off; ``moving_clock``: the pictures follow a clock that
-    steps (#272: ``SP-program-MAX`` is sent on Arena's own frames), so a
-    boundary over a step, which fits no whole number of refreshes, is held
-    the nearest number and counted in ``clock_moves``. Without times, each
-    sample is one refresh. The refresh check needs the wall's ``refresh_hz``. ``clean``
+    instant may be off.
+    Without times, each sample is one refresh. The refresh check needs the wall's ``refresh_hz``. ``clean``
     needs ``min_boundaries`` boundaries judged for judder."""
     n_frames = clip.frame_count(fps, clip.CLIP_SECONDS) if frames is None else frames
     period = 1 / refresh_hz if refresh_hz else None
@@ -521,7 +507,7 @@ def analyse(
         blind = capture_blind(times, blind)
         if span is None and times:
             span = (times[0], times[-1])
-    timing = Timing(times, blind, period, locked, span, error, late, moving_clock)
+    timing = Timing(times, blind, period, locked, span, error, late)
     if times is not None and not presents and not locked:
         readings = mixed_exposures(readings, n_frames, fps, grid_fps)
     runs = boundaries(readings)
@@ -765,30 +751,6 @@ def held_range(n: int, runs: list[Boundary], timing: Timing) -> tuple[int, float
     return lo, math.ceil(timing.most(next_by - start_lo) - EPS) - 1
 
 
-def nearest_hold(n: int, runs: list[Boundary], timing: Timing) -> int | None:
-    """The refreshes boundary ``n`` was held to the nearest one, from its
-    first picture to the next one's; ``None`` for the capture's last."""
-    if n + 1 >= len(runs) or timing.times is None or not timing.period:
-        return None
-    t = timing.times
-    held = t[runs[n + 1].first_sample] - t[runs[n].first_sample]
-    return round(held / timing.period)
-
-
-def late_by(n: int, runs: list[Boundary], timing: Timing) -> float:
-    """How much of ``nearest_hold``'s span the polls leave open (s): what the
-    capture was blind before the boundary's first picture and before the
-    next one's, and how long the two receives took; ``inf`` with an
-    unreadable picture beside it."""
-    if not 0 < n < len(runs) - 1 or timing.blind is None:
-        return math.inf
-    pairs = ((runs[n - 1], runs[n]), (runs[n], runs[n + 1]))
-    if any(b.first_sample != a.last_sample + 1 for a, b in pairs):
-        return math.inf
-    firsts = [b.first_sample for _, b in pairs]
-    return sum(timing.lag(k) + timing.by(k) - timing.times[k] for k in firsts)
-
-
 def refresh_report(
     runs: list[Boundary],
     steps: list[Step],
@@ -810,18 +772,14 @@ def refresh_report(
     left a 4-refresh boundary open; a stall that also stalled dxcam hid
     judder). ``uneven_boundaries`` numbers each uneven boundary and gives the
     fewest refreshes it surely held and the sample it began at (#330: the
-    reader puts a UTC on it). On a ``moving`` clock a contradictory boundary is
-    judged by its ``nearest_hold``: ``clock_moves`` counts those held as
-    expected, any other is uneven. So is an open one there whose polls came
-    under ``LATE_MAX_S`` late (``late_by``): a 5 ms poll and the instants'
-    error together leave 2 counts possible (2 of 6 takes, 26.12.2026).
+    reader puts a UTC on it).
     ``None`` without a refresh rate."""
     if not timing.period:
         return None
     allowance = round(SEAM_HOLD_S / timing.period)
     uneven = []
     uneven_boundaries = []
-    judged = unresolved = inconsistent = clock_moves = 0
+    judged = unresolved = inconsistent = 0
     seam_hold = 0
     last = len(runs) - 1
     # The song's last boundary and the new play's first, around each wrap.
@@ -829,28 +787,8 @@ def refresh_report(
     for n, run in enumerate(runs):
         lo, hi = held_range(n, runs, timing)
         if lo > hi:  # no count fits: the capture's timing broke its model
-            nearest = nearest_hold(n, runs, timing) if timing.moving else None
-            if nearest is None:
-                inconsistent += 1
-                continue
-            if nearest in expected:
-                judged += 1
-                clock_moves += 1
-                continue
-            lo = hi = nearest
-        elif (
-            lo < hi
-            and lo <= max(expected)
-            and timing.moving
-            and n not in held
-            and late_by(n, runs, timing) < LATE_MAX_S
-        ):
-            nearest = nearest_hold(n, runs, timing)
-            if nearest in expected:
-                judged += 1
-                clock_moves += 1
-                continue
-            lo = hi = nearest
+            inconsistent += 1
+            continue
         if n in held:
             seam_hold = max(seam_hold, lo)
             if lo > max(expected) + allowance or hi < min(expected):
@@ -879,7 +817,6 @@ def refresh_report(
         "uneven_boundaries": uneven_boundaries[:UNEVEN_BOUNDARIES_MAX],
         "unresolved": unresolved,
         "inconsistent": inconsistent,
-        "clock_moves": clock_moves,
         "seam_hold_s": round(seam_hold * timing.period, 3),
     }
 
@@ -1059,7 +996,6 @@ def check_present_rate(
     refresh_hz: float,
     blind: list[float],
     late: list[float] | None = None,
-    moving_clock: bool = False,
 ) -> None:
     """A dxcam capture's pictures are the wall's presents: the intervals
     between successive pictures it timed (each known within ``TIMED_SHARE``
@@ -1069,8 +1005,7 @@ def check_present_rate(
     ``RATE_TOLERANCE``, or to its own noise (``rate_noise``). Else ``--refresh-hz`` is not the wall's
     (``ValueError``). Fewer than ``MIN_TIMED`` such intervals: the rate
     cannot be checked, and an unchecked rate would read as judder or losses
-    (review round 7), so that is a ``ValueError`` too. On a ``moving_clock`` the
-    rate is Arena's own, which may be slower down to ``MOVING_CLOCK_SLOWEST``."""
+    (review round 7), so that is a ``ValueError`` too."""
     near = TIMED_SHARE / refresh_hz
     windows = late or [0.0] * len(times)
     timed_at = [t for t, x, w in zip(times, blind, windows) if x + w <= near]
@@ -1087,8 +1022,7 @@ def check_present_rate(
     measured = sum(whole) / sum(timed)
     off = measured / refresh_hz - 1
     allowed = max(RATE_TOLERANCE, rate_noise(timed, whole, refresh_hz))
-    slowest = max(allowed, MOVING_CLOCK_SLOWEST) if moving_clock else allowed
-    if not -slowest <= off <= allowed:
+    if abs(off) > allowed:
         raise ValueError(
             f"the wall presents at {measured:.3f} Hz, not in whole {refresh_hz:g} Hz"
             " refreshes: give the wall's own --refresh-hz"

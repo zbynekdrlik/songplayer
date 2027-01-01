@@ -80,27 +80,27 @@ The full text of this rule is in `.claude/rules-reference/test-item-burn.md`, wh
   - 506: **The verdict:** the sender's is `e2e/wall-frames-gate.ts::wallFramesFailures`; Arena's output is `e2e/wall-bridge-gate.ts::engineFailures`…
   - 518: Why no reader of Arena's output (#272, 18.12.2026, A/B/A/B/A on wall-30, wall-bridge's counts):
   - 526: "decoded 0" names what covers the clip
-  - 572: It is RED while the wall judders.
-  - 574: Arena's output is wall-bridge's to read (owner, #272, 30.10.2026: the reference is Arena's output, before wall-bridge).
-  - 580: A reboot with the wall TVs off leaves it unable to measure (6.11.2026).
-  - 587: Exit 5 at 58–59 Hz with Arena's window COVERED
-  - 596: "nothing captured" on BOTH clips while `SP-program-MAX` reads clean = Arena keeps its Spout mutex ABANDONED
-  - 608: **What it does not see.** The bridge, Surround and the LED processor: a clean take says nothing about the screens.
-  - 612: Arena's sender keeps no frame count
-  - 615: Polls stay `SPOUT_POLL_GAP_S` (0.3 ms, spun) apart
-  - 621: A copy cut by a seam is left out (`same_scale`, 30.10.2026):
-  - 626: A Spout picture's instant is off by up to `SPOUT_TIME_ERROR` 3 ms
-  - 632: The rate check allows for its own noise
-  - 639: A picture's acquire window ends at `receive`
-  - 642: It reads 24 rows of the strips (`SPOUT_ROWS`), never the whole output
-  - 652: A manual measurement on the box checks the rig lease FIRST, and before each round
-  - 663: The first manual take (16.10.2026 19:00Z, `wall-30` through MAX on L4 / L5):
-- 668: Box procedure (main session, once per box)
-- 693: Tests
-  - 705: #272: `test_item_tests.rs` also pins the clip list (camera-box's clip unchanged, the wall clips' generated sha256s, unique ids / files /…
-  - 754: Two gotchas of that harness and of editing these scripts (#272 v2):
-  - 755: A harness that runs the tests on a COPY of `scripts/` must also copy `crates/sp-server/src/playback/pacer_blend.rs` to the same place…
-  - 761: `wall_frames.py::time_acquire` holds a pre-existing `except AttributeError: pass`.
+  - 571: It is RED while the wall judders.
+  - 573: Arena's output is wall-bridge's to read (owner, #272, 30.10.2026: the reference is Arena's output, before wall-bridge).
+  - 579: A reboot with the wall TVs off leaves it unable to measure (6.11.2026).
+  - 586: Exit 5 at 58–59 Hz with Arena's window COVERED
+  - 595: "nothing captured" on BOTH clips while `SP-program-MAX` reads clean = Arena keeps its Spout mutex ABANDONED
+  - 607: **What it does not see.** The bridge, Surround and the LED processor: a clean take says nothing about the screens.
+  - 611: Arena's sender keeps no frame count
+  - 614: Polls stay `SPOUT_POLL_GAP_S` (0.3 ms, spun) apart
+  - 620: A copy cut by a seam is left out (`same_scale`, 30.10.2026):
+  - 625: A Spout picture's instant is off by up to `SPOUT_TIME_ERROR` 3 ms
+  - 631: The rate check allows for its own noise
+  - 638: A picture's acquire window ends at `receive`
+  - 641: It reads 24 rows of the strips (`SPOUT_ROWS`), never the whole output
+  - 651: A manual measurement on the box checks the rig lease FIRST, and before each round
+  - 662: The first manual take (16.10.2026 19:00Z, `wall-30` through MAX on L4 / L5):
+- 667: Box procedure (main session, once per box)
+- 692: Tests
+  - 704: #272: `test_item_tests.rs` also pins the clip list (camera-box's clip unchanged, the wall clips' generated sha256s, unique ids / files /…
+  - 753: Two gotchas of that harness and of editing these scripts (#272 v2):
+  - 754: A harness that runs the tests on a COPY of `scripts/` must also copy `crates/sp-server/src/playback/pacer_blend.rs` to the same place…
+  - 760: `wall_frames.py::time_acquire` holds a pre-existing `except AttributeError: pass`.
 
 <!-- rules-split 4e7dab65 a68549f6 dff4a3c0 9ce6bc9e 5e2be945 d4ef9184 2b6979d9 24366cb1 02fb08ee e0c1749c 611bae56 ba1d6021 c380a82f 32d8e9e5 98c55019 afd91ed5 05608eb3 8b115032 8b1a2bca 0faf8d3c 72108534 5727e0a0 53ef3a0d 3960f98f -->
 

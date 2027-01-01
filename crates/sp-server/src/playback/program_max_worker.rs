@@ -82,7 +82,9 @@
 
 use std::time::{Duration, Instant};
 
-use sp_gpu::{ComposeStats, GpuError, MAX_TARGET, SpoutSendStats, Target, TargetId, VblankGrid};
+use sp_gpu::{
+    ComposeStats, GpuError, MAX_TARGET, SpoutSendStats, Target, TargetId, VblankGrid, VblankState,
+};
 use tracing::{info, warn};
 
 use crate::playback::program_max::{Lateness, MaxJob, MaxNext, MaxOut, Wants};
@@ -95,7 +97,7 @@ use crate::playback::program_max_send::{
     NoWait, SendClock, SendTiming, SpinClock, send_at, wait_for,
 };
 use crate::playback::program_max_vblank::{
-    Aligned, Due, VblankLog, VblankPacer, VblankSource, phase_after_vblank_us,
+    Aligned, Due, VblankLog, VblankPacer, VblankSource, holds_a_boundary, phase_after_vblank_us,
 };
 #[path = "program_max_log.rs"]
 mod gate;
@@ -789,11 +791,16 @@ impl<'a, G: MaxGpu> MaxWorker<'a, G> {
         let grid = self.vblank.as_ref().and_then(|v| {
             // #259: the source moves to a new primary when Windows re-lays.
             self.out.record_vblank_output(v.output());
-            log_vblank(self.out.record_vblank_state(v.state(now)), &**v);
-            v.grid(now)
+            let measured = v.grid(now);
+            let grid = measured.filter(holds_a_boundary);
+            let state = if measured == grid {
+                v.state(now)
+            } else {
+                VblankState::OtherRate
+            };
+            log_vblank(self.out.record_vblank_state(state), &**v);
+            grid
         });
-        // #272: Arena's own frames, where they can be read.
-        let grid = self.out.arena.choose(grid, now);
         // #251 step 4: the SP-program video side waits on the same grid.
         self.out.video.publish_grid(grid, now);
         let send_phase = self.out.vblank_phase();
@@ -884,8 +891,12 @@ fn log_vblank(log: Option<VblankLog>, source: &dyn VblankSource) {
             output = %source.output(),
             "program max: the display output does not tick (its waits do not wait) — sends at the constant lead"
         ),
+        Some(VblankLog::OtherRate) => info!(
+            output = %source.output(),
+            "program max: a boundary is no whole number of the display's refreshes — sends at the constant lead"
+        ),
         Some(VblankLog::TicksAgain) => {
-            info!(output = %source.output(), "program max: the display output ticks again");
+            info!(output = %source.output(), "program max: the display output paces the sends again");
         }
         None => {}
     }

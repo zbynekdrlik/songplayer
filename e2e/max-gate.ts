@@ -24,26 +24,6 @@ export interface FhdStatus {
   send_us_p99: number;
 }
 
-/** #272: `GET /api/v1/program` → `max.arena` (sp-server `ArenaStatus`): the
- *  grid the sends follow, Arena's own frames read through wall-bridge or the
- *  display's refresh. */
-export interface ArenaStatus {
-  /** `arena` | `display` | `none`. */
-  grid: string;
-  /** What wall-bridge's engine last answered (`ok`, `unreachable`, …). */
-  engine: string;
-  /** `null`: the setting is `off`, the display paces. */
-  offset_us: number | null;
-  arrival_age_ms: number | null;
-  period_ns: number;
-  /** From a send to Arena's next arrival instant, measured, µs. */
-  send_to_arrival_us_p1: number;
-  send_to_arrival_us_p50: number;
-  send_to_arrival_us_p99: number;
-  steps: number;
-  source_changes: number;
-}
-
 /** `GET /api/v1/program` → `max` (sp-server `MaxStatus`). */
 export interface MaxStatus {
   enabled: boolean;
@@ -86,8 +66,6 @@ export interface MaxStatus {
   spout_name: string;
   adapter: string | null;
   fhd: FhdStatus;
-  /** #272. */
-  arena: ArenaStatus;
 }
 
 /** Boundaries that must go out between the two reads: one grid second (the
@@ -95,10 +73,7 @@ export interface MaxStatus {
 export const MIN_BOUNDARIES = 30;
 
 /** #223 follow-up: each Spout send starts in a slot of the grid Arena
- *  renders in (#272: its own frames, `max.arena.grid` "arena", else the
- *  primary display's refresh; either way the phases count from the grid's
- *  origin, which the texts below call the vblank),
- *  `vblank_phase_us` after its vblank (`program_max_vblank.rs`), so the
+ *  renders in (the primary display's refresh), `vblank_phase_us` after its vblank (`program_max_vblank.rs`), so the
  *  median start lies in [phase, phase + `SEND_PHASE_SLACK_US`]: outside it
  *  the sends are not paced on Arena's rhythm and the wall stutters. */
 export const SEND_PHASE_SLACK_US = 1_500;
@@ -111,18 +86,6 @@ export const SEND_PHASE_SLACK_US = 1_500;
  *  grid ticks. */
 export const COMPOSE_PHASE_SLACK_US = 1_500;
 
-/** #272: on Arena's frames the median start may lie this far BEFORE the
- *  phase. The period is fitted anew with every picture (16 668 – 16 700 us in
- *  the first 20 minutes on resolume-snv, 23.12.2026), so a start counted into
- *  the refresh of its own time is not the setting modulo the period read
- *  later. On the display's grid no start may lie before it. */
-export const REFIT_SLACK_US = 50;
-
-/** #272: on Arena's own frames the MEASURED time from a send to Arena's next
- *  picture lies this near to what the settings ask (offset − phase): the
- *  grid's own phase cannot show a grid that lost Arena. */
-export const ARRIVAL_SLACK_US = 1_500;
-
 /** A phase setting as a median start reads it: a setting of a refresh or
  *  more lands that far into a later refresh (#243), so it is read modulo
  *  the refresh. */
@@ -130,8 +93,7 @@ function phaseInRefresh(settingUs: number, periodUs: number): number {
   return periodUs > 0 ? Math.floor(settingUs % periodUs) : settingUs;
 }
 
-/** A slot is picked anew when the drift between Arena's frames (or the
- *  display) and SongPlayer's 30 fps carries the lead out of its window. With
+/** A slot is picked anew when the drift between the display and SongPlayer's 30 fps carries the lead out of its window. With
  *  Arena at 16.669 ms a frame that is once per 110-155 s, and a step of its
  *  clock can bring one forward: 14 in 25 minutes of undisturbed playback, two
  *  of them 42 s apart (23.12.2026, #272). The two reads lie about two seconds
@@ -143,42 +105,15 @@ export const MAX_SLOT_REPICKS = 1;
  * primary does not tick (resolume-pp: a notebook with its lid closed on
  * purpose) AND Arena draws on no display (`GET /api/v1/wall` state
  * `no_display_output`: the wall is fed through wall-bridge, which reads
- * Spout on its own clock) AND Arena's own frames cannot be read either (#272: with
- * them the sends have a grid, and it is judged). Measured there: DWM composes on demand, its
+ * Spout on its own clock). Measured there: DWM composes on demand, its
  * refresh count moves once per query, so no 60 Hz grid exists to send on.
  * The grid checks are not judged on such a PC; every other check is.
- * resolume-snv's wall output ticks, so it keeps the whole gate.
+ * #448: nor is there one where 30 fps does not divide the display's rate
+ * (`other_rate`: songs-snv's 165 Hz), whatever Arena draws on.
  */
 export function noDisplayToPaceOn(second: MaxStatus, wallState: string | null): boolean {
-  return (
-    second.vblank_state === "not_ticking" &&
-    wallState === "no_display_output" &&
-    second.arena.grid !== "arena"
-  );
-}
-
-/** #272: the sends on Arena's grid, measured against its own pictures. */
-function arrivalFailures(max: MaxStatus): string[] {
-  const { grid, offset_us, send_to_arrival_us_p50: median, send_to_arrival_us_p99 } = max.arena;
-  if (grid !== "arena" || offset_us === null || send_to_arrival_us_p99 === 0) return [];
-  const periodUs = max.vblank_period_ns / 1_000;
-  const want = (((offset_us - max.vblank_phase_us) % periodUs) + periodUs) % periodUs;
-  const past = Math.abs(median - want);
-  if (Math.min(past, periodUs - past) <= ARRIVAL_SLACK_US) return [];
-  return [
-    `the Spout sends start ${median} us before Arena's next picture (median), not ${Math.round(want)} us`,
-  ];
-}
-
-/** How many slots may be picked anew over `boundaries` on a grid of
- *  `periodNs`: `MAX_SLOT_REPICKS`, and what the grid itself asks where a
- *  30 fps boundary is no whole number of its refreshes. At 60 Hz that is
- *  nothing; songs-snv's 165 Hz display has 5.497 of them a boundary, so the
- *  lead leaves its window at up to every second one (#448). */
-export function maxSlotRepicks(boundaries: number, periodNs: number): number {
-  if (!(periodNs > 0)) return MAX_SLOT_REPICKS;
-  const refreshes = 1e9 / 30 / periodNs;
-  return MAX_SLOT_REPICKS + Math.floor(boundaries * Math.abs(refreshes - Math.round(refreshes)));
+  if (second.vblank_state === "other_rate") return true;
+  return second.vblank_state === "not_ticking" && wallState === "no_display_output";
 }
 
 /**
@@ -189,10 +124,9 @@ export function maxSlotRepicks(boundaries: number, periodNs: number): number {
  * between none coalesced (the thread kept up with the program's 30
  * boundaries a second: a 2-deep queue drops the oldest only when it falls
  * behind), none failed and no device lost; and every boundary in between
- * sent on the grid (Arena's frames or the display's refresh), the median at the phase setting,
- * the slot picked anew at most `maxSlotRepicks` times; and (#251) while
- * the grid ticks, the median compose start at the compose phase setting; and
- * (#272) on Arena's own frames, the sends where its pictures ask for them.
+ * sent on the grid (the display's refresh), the median at the phase setting,
+ * the slot picked anew at most `MAX_SLOT_REPICKS` times; and (#251) while
+ * the grid ticks, the median compose start at the compose phase setting.
  * `wallState` is `GET /api/v1/wall`'s `state` (#365: `noDisplayToPaceOn`).
  */
 export function maxGateFailures(
@@ -230,13 +164,11 @@ export function maxGateFailures(
     failures.push("no display output paces the sends (no vblank tracker)");
   }
   if (noDisplayToPaceOn(second, wallState)) return failures;
-  const onArena = second.arena.grid === "arena";
   const offGrid = second.send_off_grid - first.send_off_grid;
   if (offGrid > 0 || !second.vblank_tracking) {
-    failures.push(`${offGrid} boundaries were sent off the ${onArena ? "grid of Arena's frames" : "display's refresh grid"}`);
+    failures.push(`${offGrid} boundaries were sent off the display's refresh grid`);
   }
-  // #272: a display that does not tick matters only while it is the grid.
-  if (!onArena && second.vblank_state === "not_ticking") {
+  if (second.vblank_state === "not_ticking") {
     failures.push(
       `the display output ${second.vblank_output} does not tick (vblank_state not_ticking): WaitForVBlank does not wait`,
     );
@@ -248,27 +180,25 @@ export function maxGateFailures(
   // setting modulo the refresh: SNV's 19 ms = 2333 us at 16 666.7 us.
   const periodUs = second.vblank_period_ns / 1_000;
   const want = phaseInRefresh(setting, periodUs);
-  const early = onArena ? REFIT_SLACK_US : 0;
-  if (phase < want - early || phase > want + SEND_PHASE_SLACK_US) {
+  if (phase < want || phase > want + SEND_PHASE_SLACK_US) {
     const into = want === setting ? "" : ` (${want} us into the refresh)`;
     failures.push(
       `the Spout sends start ${phase} us after the vblank (median), not at the ${setting} us phase${into}`,
     );
   }
-  if (onArena || second.vblank_state === "ticking") {
+  if (second.vblank_state === "ticking") {
     const composed = second.compose_phase_us_p50;
     const composeSetting = second.compose_phase_us;
     const composeWant = phaseInRefresh(composeSetting, periodUs);
-    if (composed < composeWant - early || composed > composeWant + COMPOSE_PHASE_SLACK_US) {
+    if (composed < composeWant || composed > composeWant + COMPOSE_PHASE_SLACK_US) {
       const into = composeWant === composeSetting ? "" : ` (${composeWant} us into the refresh)`;
       failures.push(
         `the MAX composes start ${composed} us after the vblank (median), not at the ${composeSetting} us compose phase${into}`,
       );
     }
   }
-  failures.push(...arrivalFailures(second));
   const repicks = second.slot_repicks - first.slot_repicks;
-  if (repicks > maxSlotRepicks(second.submitted - first.submitted, second.vblank_period_ns)) {
+  if (repicks > MAX_SLOT_REPICKS) {
     failures.push(`the send slot was picked anew ${repicks} times between the reads`);
   }
   return failures;

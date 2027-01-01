@@ -12,7 +12,7 @@ use sp_gpu::{VblankGrid, VblankState};
 
 use super::{
     COMPOSE_BUDGET, Due, LEAD_HYSTERESIS, Slots, VblankLog, VblankPacer, compose_offset,
-    phase_after_vblank, phase_after_vblank_us, shifted, signed_ns, vblank_log,
+    holds_a_boundary, phase_after_vblank, phase_after_vblank_us, shifted, signed_ns, vblank_log,
 };
 
 fn ms(n: u64) -> Duration {
@@ -38,6 +38,24 @@ fn ns(n: u64) -> Duration {
 #[test]
 fn the_compose_budget_is_fourteen_ms_and_the_hysteresis_seven() {
     assert_eq!((COMPOSE_BUDGET, LEAD_HYSTERESIS), (ms(14), ms(7)));
+}
+
+/// #448: only a refresh a boundary lasts a whole number of times.
+#[test]
+fn a_grid_holds_a_boundary_at_whole_refreshes_only() {
+    let holds = |hz: f64| {
+        let period = Duration::from_secs_f64(1.0 / hz);
+        holds_a_boundary(&grid(base(), period))
+    };
+    for hz in [30.0, 59.94, 59.979, 60.0, 60.005, 90.0, 120.0, 240.0] {
+        assert!(holds(hz), "{hz} Hz");
+    }
+    for hz in [50.0, 75.0, 100.0, 144.0, 165.0] {
+        assert!(!holds(hz), "{hz} Hz");
+    }
+    // Exactly a tenth of a refresh beside it is no longer whole.
+    assert!(!holds_a_boundary(&grid(base(), ns(333_333_330))));
+    assert!(holds_a_boundary(&grid(base(), ns(333_333_340))));
 }
 
 /// #251: K runs from the compose phase FORWARD to the send phase, plus
@@ -339,10 +357,12 @@ fn the_compose_starts_at_its_phase_whatever_the_offers_drift() {
 
 /// #243: the output's state is logged only where it turns `not_ticking`
 /// (one WARN, from any other state or none) and where it leaves it (one
-/// INFO); every other change and every repeat logs nothing.
+/// INFO), #448: the same for `other_rate` (an INFO); every other change and
+/// every repeat logs nothing.
 #[test]
-fn only_entering_and_leaving_not_ticking_is_logged() {
-    use VblankState::{Measuring, NotTicking, Ticking};
+fn only_entering_and_leaving_a_state_that_paces_nothing_is_logged() {
+    use VblankState::{Measuring, NotTicking, OtherRate, Ticking};
+    let other = Some(VblankLog::OtherRate);
     let stopped = Some(VblankLog::StoppedTicking);
     let again = Some(VblankLog::TicksAgain);
     for (before, now, logged) in [
@@ -352,6 +372,13 @@ fn only_entering_and_leaving_not_ticking_is_logged() {
         (Some(NotTicking), NotTicking, None),
         (Some(NotTicking), Measuring, again),
         (Some(NotTicking), Ticking, again),
+        (None, OtherRate, other),
+        (Some(Ticking), OtherRate, other),
+        (Some(NotTicking), OtherRate, other),
+        (Some(OtherRate), OtherRate, None),
+        (Some(OtherRate), NotTicking, stopped),
+        (Some(OtherRate), Ticking, again),
+        (Some(OtherRate), Measuring, again),
         (None, Measuring, None),
         (None, Ticking, None),
         (Some(Measuring), Ticking, None),

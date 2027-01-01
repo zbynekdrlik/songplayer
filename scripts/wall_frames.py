@@ -580,9 +580,7 @@ def capture(args: argparse.Namespace) -> dict:
                 f" {known[0]:.2f} ms at best, {known[len(known) // 2]:.2f} ms median",
                 file=sys.stderr,
             )
-        check_present_rate(
-            times, args.refresh_hz, blind, late, moving_clock=args.moving_clock
-        )
+        check_present_rate(times, args.refresh_hz, blind, late)
         span = (polls[0], polls[-1]) if polls else None
     report = analyse(
         readings,
@@ -597,7 +595,6 @@ def capture(args: argparse.Namespace) -> dict:
         locked=args.locked,
         late=late,
         time_error=SPOUT_TIME_ERROR if spout else POLL_TIME_ERROR,
-        moving_clock=args.moving_clock,
     )
     report["located"] = located.report() if located else None
     if args.video is None:
@@ -639,12 +636,6 @@ def main(argv: list[str] | None = None) -> int:
         "--locked",
         action="store_true",
         help="each video picture is one wall refresh (the wall's own signal)",
-    )
-    parser.add_argument(
-        "--moving-clock",
-        action="store_true",
-        help="the pictures are sent on a clock that steps (SP-program-MAX on"
-        " Arena's frames)",
     )
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument(

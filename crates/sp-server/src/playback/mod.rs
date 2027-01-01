@@ -500,6 +500,7 @@ impl PlaybackEngine {
                 .await;
             self.apply_event(playlist_id, PlayEvent::SceneOn).await;
             self.live_item_goes_on(playlist_id).await; // #415
+            self.lone_sound_starts(playlist_id).await; // #449
             self.retry_came_on_program(playlist_id); // #229: an ON that sent no Play
 
             // #45 — re-push title for an already-Playing pipeline that
