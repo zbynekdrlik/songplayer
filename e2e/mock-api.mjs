@@ -3434,22 +3434,6 @@ function programBody() {
       list_holder: null,
       // #239: the SP-program Spout sender (1920x1080) next to MAX.
       fhd: mockFhdStatus(),
-      // #272: the grid the sends follow; no boundary and no wall-bridge here.
-      arena: {
-        grid: "none",
-        engine: "not_asked",
-        offset_us:
-          String(settings.program_max_arena_offset_ms ?? "").trim().toLowerCase() === "off"
-            ? null
-            : mockPhaseUs(settings.program_max_arena_offset_ms, 12200),
-        arrival_age_ms: null,
-        period_ns: 0,
-        send_to_arrival_us_p1: 0,
-        send_to_arrival_us_p50: 0,
-        send_to_arrival_us_p99: 0,
-        steps: 0,
-        source_changes: 0,
-      },
     },
     // #279: NDI SP-program's feed (mirrors `ndi_feed::NdiStatus`). The mock
     // sends nothing, so no picture is late.
