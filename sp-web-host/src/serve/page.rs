@@ -147,13 +147,18 @@ impl Tab {
         let at = now_100ns();
         if type_ == PaintElementType::POPUP {
             // An open drop-down list: the page is drawn again with it.
-            if ring::list(self.page, source, &self.host.out)
-                && let Some(host) = self.browser().and_then(|b| b.host())
-            {
-                host.invalidate(PaintElementType::VIEW);
+            if ring::list(self.page, source, &self.host.out) {
+                self.draw_again();
             }
-        } else {
-            ring::picture(self.page, source, at, &self.host.out);
+        } else if !ring::picture(self.page, source, at, &self.host.out) {
+            // A page that stands still paints no other one by itself.
+            self.draw_again();
+        }
+    }
+
+    fn draw_again(&self) {
+        if let Some(host) = self.browser().and_then(|b| b.host()) {
+            host.invalidate(PaintElementType::VIEW);
         }
     }
 }
@@ -489,9 +494,7 @@ wrap_render_handler! {
             if show == 0 {
                 ring::list_at(self.tab.page, None);
                 // The page under the list is not drawn again by itself.
-                if let Some(host) = self.tab.browser().and_then(|b| b.host()) {
-                    host.invalidate(PaintElementType::VIEW);
-                }
+                self.tab.draw_again();
             }
         }
 
@@ -500,6 +503,8 @@ wrap_render_handler! {
                 let view = self.tab.view();
                 let at = (view.to_pixels(rect.x), view.to_pixels(rect.y));
                 ring::list_at(self.tab.page, Some(at));
+                // Its picture may have come before its place.
+                self.tab.draw_again();
             }
         }
 

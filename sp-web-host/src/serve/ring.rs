@@ -128,8 +128,9 @@ pub fn list(page: Page, source: &Source, out: &Sender) -> bool {
     kept.is_some()
 }
 
-/// Give SongPlayer the page's new picture.
-pub fn picture(page: Page, source: &Source, at_100ns: i64, out: &Sender) {
+/// Give SongPlayer the page's new picture; `false`: it holds every texture, so
+/// this one is lost. A fault is no such loss.
+pub fn picture(page: Page, source: &Source, at_100ns: i64, out: &Sender) -> bool {
     let events = draw(source, out, |gpu, rings| {
         let (theirs, desc) = opened(gpu, source)?;
         let ring = rings.entry(page).or_default();
@@ -138,11 +139,12 @@ pub fn picture(page: Page, source: &Source, at_100ns: i64, out: &Sender) {
         Ok((textures, picture))
     });
     let Some((textures, picture)) = events else {
-        return;
+        return true;
     };
     if let Some(textures) = textures {
         out.event(&Event::Textures { page, textures });
     }
+    let given = picture.is_some();
     if let Some((set, slot)) = picture {
         let picture = Picture {
             set,
@@ -151,6 +153,7 @@ pub fn picture(page: Page, source: &Source, at_100ns: i64, out: &Sender) {
         };
         out.picture(&Event::Picture { page, picture });
     }
+    given
 }
 
 fn draw<T>(
@@ -280,7 +283,7 @@ impl Ring {
     }
 
     /// Copy the picture into a free texture: `(set, slot)`. `None` when
-    /// SongPlayer holds them all; the next picture comes in 16 ms.
+    /// SongPlayer holds them all.
     fn write(
         &mut self,
         gpu: &Gpu,
