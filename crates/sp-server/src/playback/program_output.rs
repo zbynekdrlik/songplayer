@@ -720,6 +720,8 @@ fn spawn_program_thread(
         .name("program-output".into())
         .spawn(move || {
             crate::playback::pipeline_paced::request_high_res_timer();
+            // #448: it releases every boundary's picture and sound.
+            crate::playback::mmcss::raise_sound_thread("program-output");
             let mut out = ProgramOutput::fhd_detached();
             if let Some(ndi) = &ndi {
                 out = out.with_follow(super::ndi_runtime::holders::sender_follow(ndi));

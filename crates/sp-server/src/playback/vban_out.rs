@@ -927,7 +927,7 @@ pub fn run_vban_loop(
 /// the thread logs is inside an `info_span!("vban_out", id, target)`, so
 /// every line names its destination. #210 part 2: the thread is an MMCSS
 /// "Pro Audio" thread at `AVRT_PRIORITY_HIGH` for its whole life
-/// (`mmcss::join_pro_audio`; `THREAD_PRIORITY_TIME_CRITICAL` if refused).
+/// (`mmcss::join_pro_audio`; raised without MMCSS if it is refused or off).
 #[cfg(windows)]
 #[cfg_attr(test, mutants::skip)]
 pub fn spawn_vban_thread(out: Arc<VbanOut>, id: String) {

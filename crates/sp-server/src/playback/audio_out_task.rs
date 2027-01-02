@@ -354,13 +354,18 @@ pub fn start_output_thread(sink: &OutputSink, id: &str) {
 #[cfg_attr(test, mutants::skip)] // OS thread spawn
 pub fn start_dante_thread(out: &Arc<AsioOut>, id: &str, params: DanteParams, link: DanteLink) {
     let worker = Arc::clone(out);
-    let spawned = std::thread::Builder::new()
-        .name(format!("dante-{id}"))
-        .spawn(move || {
-            let wall = crate::playback::wallclock::WallClock::system();
-            let mut clock = crate::playback::vban_out::WallVbanClock::new(wall);
-            run_asio_worker(&worker, &mut DanteDevice::linked(params, link), &mut clock);
-        });
+    let name = format!("dante-{id}");
+    #[cfg(windows)]
+    let thread = name.clone();
+    let spawned = std::thread::Builder::new().name(name).spawn(move || {
+        // #448: it fills the Dante output's blocks, so nothing ordinary
+        // may hold it.
+        #[cfg(windows)]
+        let _mmcss = crate::playback::mmcss::join_pro_audio(&thread);
+        let wall = crate::playback::wallclock::WallClock::system();
+        let mut clock = crate::playback::vban_out::WallVbanClock::new(wall);
+        run_asio_worker(&worker, &mut DanteDevice::linked(params, link), &mut clock);
+    });
     if let Err(e) = spawned {
         out.set_start_error(format!("the output's thread did not start: {e}"));
     }
