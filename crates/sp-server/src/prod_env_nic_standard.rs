@@ -262,8 +262,8 @@ pub enum DriverCheck {
     NoEntry,
 }
 
-/// The entry's allowed drivers in Slovak: `rtucx22x64.sys 11.19.602.2025
-/// alebo novší / rtu56cx22x64.sys 1156.22.113.2026 alebo novší`.
+/// The entry's allowed drivers in Slovak: `a.sys 11.19.602.2025
+/// alebo novší / b.sys 1156.22.113.2026 alebo novší`.
 fn wanted_sk(entry: &standard::Entry) -> String {
     let allowed: Vec<String> = entry
         .driver

@@ -109,8 +109,8 @@ test("the environment segment appears red while violated, names the problems, an
 test("#337 / #346: a Dante adapter on a driver not the standard's is named on the bar", async ({ page, request }) => {
   const text =
     "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač nie je podľa štandardu sieťových " +
-    "kariet (dstack) — nainštaluj ovládač rtucx22x64.sys 11.19.602.2025 alebo novší / " +
-    "rtu56cx22x64.sys 1156.22.113.2026 alebo novší (RTL8156B)";
+    "kariet (dstack) — nainštaluj ovládač rtu56cx22x64.sys 1156.22.113.2026 alebo novší " +
+    "(RTL8156B)";
   await request.post("/__mock/environment", {
     data: { note: null, ok: false, problems: [{ code: "dante_nic_driver_old", text_sk: text }] },
   });

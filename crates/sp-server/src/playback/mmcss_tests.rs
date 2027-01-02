@@ -45,6 +45,16 @@ fn only_a_refused_join_falls_back_to_time_critical() {
     );
 }
 
+/// #448: with MMCSS off (`songs-snv`) the join still returns a handle, with
+/// the task index `u32::MAX`, and raises nothing: the thread must be raised
+/// another way, whatever the priority call answered.
+#[test]
+fn a_join_that_raised_nothing_falls_back() {
+    assert!(MmcssOutcome::of(true, true, u32::MAX, 0).needs_fallback());
+    assert!(MmcssOutcome::of(true, false, u32::MAX, 5).needs_fallback());
+    assert!(!MmcssOutcome::of(true, true, u32::MAX - 1, 0).needs_fallback());
+}
+
 #[test]
 fn the_documented_errors_are_named_and_the_rest_is_other() {
     assert_eq!(avrt_error_name(1550), "ERROR_INVALID_TASK_NAME");

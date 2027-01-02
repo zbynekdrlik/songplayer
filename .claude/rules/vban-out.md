@@ -120,10 +120,8 @@ sender, and its 48 kHz INT24 bytes are #210's.
   and counted in `gaps` (#289 step 4, below).
 - The thread is an MMCSS "Pro Audio" thread at `AVRT_PRIORITY_HIGH` for its
   whole life (#210 part 2, `mmcss::join_pro_audio`; below), with the 1 ms
-  multimedia timer. When MMCSS refuses it, it falls back to
-  `THREAD_PRIORITY_TIME_CRITICAL` (`mmcss::raise_thread_priority`, shared
-  with the screen share; #221 lane 3 moved it out of the deleted
-  `pipeline_audio.rs`).
+  multimedia timer. When MMCSS refuses it or is off (`songs-snv`), it is
+  raised without MMCSS (`mmcss::raise_sound_thread`, below).
 - Clock: its own `WallClock`, ticked through `program_output::BoundaryTicker`
   once per boundary passed (`WallVbanClock::slewing`; the screen share uses
   `WallVbanClock::new`, which follows its wall). `run_vban_loop` reads the clock on
@@ -288,9 +286,20 @@ time (finding 5915907311, the stem worker ruled out). That is the
   - `High`: in the task at HIGH;
   - `TaskOnly`: in the task, but the priority call failed. It still runs
     in MMCSS's real-time band; a WARN names the error;
-  - `Refused`: `needs_fallback()` → `THREAD_PRIORITY_TIME_CRITICAL`, with a
-    WARN naming the error (`avrt_error_name`: ERROR_INVALID_TASK_NAME 1550,
-    ERROR_INVALID_TASK_INDEX 1551, ERROR_PRIVILEGE_NOT_HELD 1314).
+  - `NotRaised` (#448): MMCSS is off. The join SUCCEEDS with the task index
+    `u32::MAX` and raises nothing; so it is on `songs-snv`, on purpose;
+  - `Refused`: a WARN names the error (`avrt_error_name`:
+    ERROR_INVALID_TASK_NAME 1550, ERROR_INVALID_TASK_INDEX 1551,
+    ERROR_PRIVILEGE_NOT_HELD 1314).
+
+  The last two: `needs_fallback()` → `raise_sound_thread`: TIME_CRITICAL,
+  then dstack's `lift_above_lent` (level 23; needs an elevated process).
+  TIME_CRITICAL alone is not enough beside Arena, which has over 100 threads
+  at 15: its start held a thread at 15 for 28 ms and one at 23 for 0.8 ms
+  (2.1.2027). `program-output` takes `raise_sound_thread` and never MMCSS,
+  because it spins before each boundary. At a start of Arena it can still
+  stand for 60 to 150 ms inside the NDI picture send, whose own threads are
+  ordinary; the sound goes on.
 
   `join_pro_audio(thread)` is the one call a thread makes (Windows; the
   guard lives for the thread's life, `let _mmcss = …`). Off Windows `join`
@@ -299,8 +308,9 @@ time (finding 5915907311, the stem worker ruled out). That is the
   avrt.dll is a load-time import: it ships with every Windows since Vista
   (desktop, and Server with the Desktop Experience), so the process never
   starts without it; a missing DLL would stop the start, not take the
-  fallback. Any real-time sender thread can take the same call (the NDI
-  input, the program output); only the VBAN threads do so far.
+  fallback. The VBAN threads, `program-audio` and a Dante output's thread
+  (`dante-<id>`) take it. The ASIO worker must not: it would pre-empt the
+  driver's own callback thread.
 - **Why it helps** (anchors comment 5916282660). TIME_CRITICAL is 15 in a
   NORMAL_PRIORITY_CLASS process: the top of the normal band, the same
   level the NDI runtime's own threads can set. NDI 6.3.2 imports
@@ -327,9 +337,10 @@ time (finding 5915907311, the stem worker ruled out). That is the
   - WARN `mmcss: the thread joined MMCSS "Pro Audio", but
     AvSetMmThreadPriority(HIGH) failed — it runs at the task's own
     priority`;
-  - WARN `mmcss: MMCSS "Pro Audio" refused the thread — it falls back to
-    THREAD_PRIORITY_TIME_CRITICAL` (`error`, `error_name`), then
-    `paced thread: priority = TIME_CRITICAL`.
+  - INFO `mmcss: MMCSS is off on this PC, the join raised nothing` or WARN
+    `mmcss: MMCSS "Pro Audio" refused the thread` (`error`, `error_name`),
+    then INFO `the sound's thread stands above every ordinary thread`
+    (`level=23`), or a WARN that it stays at 15.
 - **Its own late packets** (`playback/vban_stall.rs`, pure `VbanStallLog`,
   inside `VbanOut`'s counters: ONE lock per packet on the real-time thread,
   review round 1; `status()` only COPIES the counters under that lock and

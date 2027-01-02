@@ -18,11 +18,13 @@
 //! then `AvSetMmThreadPriority(AVRT_PRIORITY_HIGH)`) and its drop leaves the
 //! task again (`AvRevertMmThreadCharacteristics`). What the calls came to is
 //! the pure [`MmcssOutcome`]; [`MmcssOutcome::needs_fallback`] decides when the
-//! thread keeps `TIME_CRITICAL` instead. `join_pro_audio` (Windows) is the one
+//! thread is raised without MMCSS ([`raise_sound_thread`]) instead. `join_pro_audio` (Windows) is the one
 //! call a thread makes: join, log the outcome, fall back when refused. Off
 //! Windows `join` is a stub that is always refused, so this module and its
 //! tests build on Linux. The avrt calls live in windows-sys's
 //! `Win32::System::Threading` (feature `Win32_System_Threading`).
+
+use dstack::media::tx::NO_MMCSS_TASK;
 
 /// The MMCSS task the VBAN sender joins.
 pub const MMCSS_PRO_AUDIO: &str = "Pro Audio";
@@ -35,6 +37,9 @@ pub enum MmcssOutcome {
     /// In the task, but `AvSetMmThreadPriority` failed with `error`: the
     /// thread runs at the task's own priority, still MMCSS's real-time band.
     TaskOnly { task_index: u32, error: u32 },
+    /// MMCSS is off (`songs-snv`, #448): the join returned a handle with the
+    /// task index [`NO_MMCSS_TASK`] and raised nothing (dstack #461).
+    NotRaised,
     /// Not in the task: `AvSetMmThreadCharacteristicsW` failed with `error`
     /// (0 off Windows).
     Refused { error: u32 },
@@ -48,15 +53,16 @@ impl MmcssOutcome {
     pub fn of(joined: bool, priority_set: bool, task_index: u32, error: u32) -> Self {
         match (joined, priority_set) {
             (false, _) => Self::Refused { error },
+            (true, _) if task_index == NO_MMCSS_TASK => Self::NotRaised,
             (true, true) => Self::High { task_index },
             (true, false) => Self::TaskOnly { task_index, error },
         }
     }
 
-    /// The thread is not in the task, so it keeps the normal band's
-    /// `THREAD_PRIORITY_TIME_CRITICAL` (the scheduling before part 2).
+    /// MMCSS raised nothing, so the thread is raised without it
+    /// ([`raise_sound_thread`]).
     pub fn needs_fallback(self) -> bool {
-        matches!(self, Self::Refused { .. })
+        matches!(self, Self::Refused { .. } | Self::NotRaised)
     }
 }
 
@@ -172,9 +178,8 @@ impl Drop for MmcssTask {
 }
 
 /// Give the calling thread real-time audio scheduling: the MMCSS task
-/// [`MMCSS_PRO_AUDIO`] at `AVRT_PRIORITY_HIGH`; when MMCSS refuses it, the
-/// normal band's `THREAD_PRIORITY_TIME_CRITICAL`, with a WARN naming the
-/// error. Keep the returned guard alive for the thread's life. Every
+/// [`MMCSS_PRO_AUDIO`] at `AVRT_PRIORITY_HIGH`; when MMCSS refuses it or is
+/// off, [`raise_sound_thread`]. Keep the returned guard alive for the thread's life. Every
 /// real-time sender can take it (design record: shared benefit).
 ///
 /// mutants::skip — the Windows thread setup; the fallback decision is the
@@ -185,15 +190,44 @@ pub fn join_pro_audio(thread: &str) -> MmcssTask {
     let task = MmcssTask::join(MMCSS_PRO_AUDIO);
     log_outcome(thread, task.outcome());
     if task.outcome().needs_fallback() {
-        raise_thread_priority(thread);
+        raise_sound_thread(thread);
     }
     task
 }
 
+/// Raise the calling thread above every ordinary thread of the PC without
+/// MMCSS (#448): `THREAD_PRIORITY_TIME_CRITICAL`, then dstack's
+/// `lift_above_lent` (level 23, as its media threads of a PC's main audio).
+/// `TIME_CRITICAL` alone is 15, and Arena has over a hundred threads at 15:
+/// equal levels do not preempt each other, so the sound waited for Arena's
+/// while it read in a composition. The lift needs an elevated process;
+/// refused, the thread keeps 15 and the WARN says so.
+///
+/// The `program-output` thread takes this and never MMCSS: it spins up to
+/// 3 ms before a boundary, and MMCSS throttles a thread that stays busy.
+///
+/// mutants::skip — Windows thread calls; logging only besides them.
+#[cfg(windows)]
+#[cfg_attr(test, mutants::skip)]
+pub fn raise_sound_thread(thread: &str) {
+    raise_thread_priority(thread);
+    match dstack::media::tx::lift_above_lent() {
+        Ok(level) => tracing::info!(
+            thread,
+            level,
+            "the sound's thread stands above every ordinary thread (#448)"
+        ),
+        Err(error) => tracing::warn!(
+            thread,
+            %error,
+            "the sound's thread stays at level 15, beside other programs' threads of that level (#448)"
+        ),
+    }
+}
+
 /// Raise the calling thread to `THREAD_PRIORITY_TIME_CRITICAL` so a heavy
 /// child's CPU/memory burst cannot delay a grid slot: the screen share's grid
-/// thread (`share-input`), and the #210 VBAN sender when MMCSS refuses it
-/// ([`join_pro_audio`]'s fallback). `thread` labels the log line. (#221
+/// thread (`share-input`), and the first step of [`raise_sound_thread`]. `thread` labels the log line. (#221
 /// lane 3 moved it here from `pipeline_audio.rs`, deleted with the
 /// per-playlist NDI senders' wall-clock audio emitter.)
 ///
@@ -231,11 +265,15 @@ fn log_outcome(thread: &str, outcome: MmcssOutcome) {
             error_name = avrt_error_name(error),
             "mmcss: the thread joined MMCSS \"Pro Audio\", but AvSetMmThreadPriority(HIGH) failed — it runs at the task's own priority"
         ),
+        MmcssOutcome::NotRaised => tracing::info!(
+            thread,
+            "mmcss: MMCSS is off on this PC, the join raised nothing: the thread is raised without it (#448)"
+        ),
         MmcssOutcome::Refused { error } => tracing::warn!(
             thread,
             error,
             error_name = avrt_error_name(error),
-            "mmcss: MMCSS \"Pro Audio\" refused the thread — it falls back to THREAD_PRIORITY_TIME_CRITICAL"
+            "mmcss: MMCSS \"Pro Audio\" refused the thread: it is raised without MMCSS"
         ),
     }
 }

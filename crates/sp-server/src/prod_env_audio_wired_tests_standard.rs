@@ -47,8 +47,8 @@ fn shared_values() -> Vec<(&'static str, &'static str)> {
 }
 
 /// resolume-snv's Dante NIC as the standard wants it: every value of the
-/// RTL8156 entry at its expected value, Realtek's `rtucx22x64`
-/// 11.19.602.2025 (#337: what PP runs since 18.11.2026).
+/// RTL8156 entry at its expected value, Realtek's `rtu56cx22x64`
+/// 1156.22.113.2026 (#456: what songs-snv runs).
 fn standard_box() -> Fake {
     let mut reg = dante_box();
     let key = class_key("0014");
@@ -59,7 +59,7 @@ fn standard_box() -> Fake {
         t("Realtek Gaming USB 2.5GbE Family Controller"),
     );
     reg.set(&key, "ProviderName", t("Realtek"));
-    reg.set(&key, "DriverVersion", t("11.19.602.2025"));
+    reg.set(&key, "DriverVersion", t("1156.22.113.2026"));
     for (keyword, expected) in leg_values() {
         reg.set(&key, keyword, t(expected));
     }
@@ -72,12 +72,12 @@ fn standard_box() -> Fake {
     reg.set(
         &format!(r"{DEVICE_ENUM}\{RTL8156}"),
         "Service",
-        t("rtucx22x64"),
+        t("rtu56cx22x64"),
     );
     reg.set(
-        &format!(r"{SERVICES}\rtucx22x64"),
+        &format!(r"{SERVICES}\rtu56cx22x64"),
         "ImagePath",
-        t(r"\SystemRoot\System32\drivers\rtucx22x64.sys"),
+        t(r"\SystemRoot\System32\drivers\rtu56cx22x64.sys"),
     );
     reg
 }
@@ -183,7 +183,7 @@ fn a_driver_the_standard_does_not_allow_is_named_once() {
             RegValue::Absent,
         );
     };
-    let older = |reg: &mut Fake| reg.set(&class_key("0014"), "DriverVersion", t("11.18.1.2024"));
+    let older = |reg: &mut Fake| reg.set(&class_key("0014"), "DriverVersion", t("1156.21.1.2025"));
     let no_service = |reg: &mut Fake| {
         reg.set(
             &format!(r"{DEVICE_ENUM}\{RTL8156}"),
@@ -201,7 +201,10 @@ fn a_driver_the_standard_does_not_allow_is_named_once() {
         assert_eq!(view(&nics.unwrap()[0]).ok, Some(false));
     }
     let wanted = embedded().unwrap().wanted_driver(RTL8156).unwrap();
-    assert!(wanted.contains("rtucx22x64.sys 11.19.602.2025"), "{wanted}");
+    assert!(
+        wanted.contains("rtu56cx22x64.sys 1156.22.113.2026"),
+        "{wanted}"
+    );
 }
 
 /// #346: a Realtek chip the standard has no entry for fails on a Dante leg
@@ -277,7 +280,7 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
 }
 
 /// #346 / dstack#551 (dstack v0.6.257, standard version 13): a keyword the
-/// RTL8156B entry ALSO names (`*SelectiveSuspend`, `GigaLite`, …, its own
+/// RTL8156B entry ALSO names (`AdvancedEEE`, `GigaLite`, …, its own
 /// `absent: fail`) is judged on the leg by the every-NIC rule AND the entry,
 /// and the ENTRY's absent decides an absent keyword: no value written and
 /// no declared default FAILS there (dstack's checker: "absent" = nothing
@@ -289,7 +292,7 @@ fn a_keyword_the_driver_does_not_offer_is_named() {
 #[test]
 fn the_entrys_absent_decides_an_every_nic_keyword_on_the_leg() {
     let all: Vec<&str> = leg_values().into_iter().map(|(k, _)| k).collect();
-    let power = ["EnableExtraPowerSaving", "GigaLite", "*SelectiveSuspend"];
+    let power = ["AdvancedEEE", "EnableExtraPowerSaving", "GigaLite"];
     let entry = embedded().unwrap().values_for(RTL8156).unwrap();
     for keyword in power {
         let named = entry.iter().find(|v| v.keyword == keyword);
@@ -312,12 +315,12 @@ fn the_entrys_absent_decides_an_every_nic_keyword_on_the_leg() {
     for keyword in power {
         reg.set(&class_key("0014"), keyword, t("0"));
     }
-    reg.set(&class_key("0014"), "*SelectiveSuspend", t("1"));
+    reg.set(&class_key("0014"), "AdvancedEEE", t("1"));
     assert_eq!(
         problems(&read(&reg)),
-        [value_problem("*SelectiveSuspend", Some("1"))]
+        [value_problem("AdvancedEEE", Some("1"))]
     );
-    reg.set(&class_key("0014"), "*SelectiveSuspend", t("0"));
+    reg.set(&class_key("0014"), "AdvancedEEE", t("0"));
     reg.set(&class_key("0014"), "GigaLite", RegValue::Absent);
     let params = format!(r"{}\Ndi\Params\GigaLite", class_key("0014"));
     reg.set(&params, "default", t("1"));
@@ -325,6 +328,23 @@ fn the_entrys_absent_decides_an_every_nic_keyword_on_the_leg() {
         problems(&read(&reg)),
         [value_problem("GigaLite", Some("1"))]
     );
+}
+
+/// #456 (the standard's version 17): Realtek's 1156.22 has no `EEE` and no
+/// `*SelectiveSuspend`, so their absence passes on the leg too; a value that
+/// is written is judged.
+#[test]
+fn the_two_keywords_1156_22_lacks_may_be_absent_on_the_leg() {
+    let mut reg = standard_box();
+    for keyword in ["EEE", "*SelectiveSuspend"] {
+        reg.set(&class_key("0014"), keyword, RegValue::Absent);
+    }
+    assert_eq!(problems(&read(&reg)), []);
+    for keyword in ["EEE", "*SelectiveSuspend"] {
+        reg.set(&class_key("0014"), keyword, t("1"));
+        assert_eq!(problems(&read(&reg)), [value_problem(keyword, Some("1"))]);
+        reg.set(&class_key("0014"), keyword, t("0"));
+    }
 }
 
 /// The keyword list unread: taken as offered (a missing value is named,
@@ -377,7 +397,7 @@ fn the_connection_names_the_device_when_the_class_does_not() {
     let nic = &nics.as_ref().unwrap()[0];
     assert_eq!(nic.device.as_deref(), Some(RTL8156));
     assert_eq!(nic.driver.hardware_id.as_deref(), Some(RTL8156));
-    assert_eq!(nic.driver.file.as_deref(), Some("rtucx22x64.sys"));
+    assert_eq!(nic.driver.file.as_deref(), Some("rtu56cx22x64.sys"));
     assert_eq!(problems(&nics), []);
 }
 
@@ -411,7 +431,12 @@ fn an_adapter_naming_no_device_is_unreadable() {
 #[test]
 fn the_setup_script_reads_the_standard_and_blocks_under_the_gates_codes() {
     let script = include_str!("../../../scripts/setup-prod-pc.ps1");
-    for copy in ["PID_8156", "PendingTransmits", "TransmitBufferLen", "11.19"] {
+    for copy in [
+        "PID_8156",
+        "PendingTransmits",
+        "TransmitBufferLen",
+        "1156.22",
+    ] {
         assert!(!script.contains(copy), "the script still names {copy}");
     }
     assert!(script.contains("docs/nic-standard.json"));

@@ -90,7 +90,7 @@ fn every_audio_problem() -> Vec<EnvProblem> {
     all.push(EnvProblem::WiredNicUnreadable { nic: nic() });
     all.push(EnvProblem::DanteNicDriverOld {
         nic: "Ethernet 4".to_string(),
-        wanted: "ovládač rtucx22x64.sys 11.19.602.2025 alebo novší (RTL8156B)".to_string(),
+        wanted: "ovládač rtu56cx22x64.sys 1156.22.113.2026 alebo novší (RTL8156B)".to_string(),
     });
     all.push(EnvProblem::DanteNicNoStandard {
         nic: "Ethernet 5".to_string(),
@@ -193,7 +193,7 @@ fn every_audio_problem_reads_in_slovak() {
              (ovládač ju mohol pri inštalácii zmazať, najbližší deploy ju zapíše)",
             "nastavenia sieťovej karty „soundgrid-pcie“ sa nepodarilo zistiť",
             "sieťová karta „Ethernet 4“ nesie Dante a jej ovládač nie je podľa štandardu \
-             sieťových kariet (dstack) — nainštaluj ovládač rtucx22x64.sys 11.19.602.2025 alebo \
+             sieťových kariet (dstack) — nainštaluj ovládač rtu56cx22x64.sys 1156.22.113.2026 alebo \
              novší (RTL8156B)",
             "sieťová karta „Ethernet 5“ nesie Dante a štandard sieťových kariet (dstack) tento \
              čip Realtek nepozná — pre Dante ju nepoužívaj, kým ho dstack nezmeria a nepridá",
