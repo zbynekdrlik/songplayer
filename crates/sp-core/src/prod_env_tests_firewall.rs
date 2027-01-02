@@ -4,7 +4,7 @@
 use super::super::firewall::{
     ACTION_ALLOW, ACTION_BLOCK, ACTION_NOT_CONFIGURED, DANTE_LEG_GROUP, DANTE_LEG_RULE_NAMES,
     FirewallDefaults, FirewallMode, MDNS_HUB, NDI_OFF_LEG, RuleHome, SIDE_GROUPS, action_sk,
-    names_sk, rule_home,
+    known_program_block, names_sk, rule_home,
 };
 use super::super::{EnvProblem, FirewallProfile, Unreadable};
 
@@ -297,4 +297,14 @@ fn every_generic_rule_is_named_after_its_group() {
     unique.sort_unstable();
     unique.dedup();
     assert_eq!(unique.len(), 12);
+}
+
+#[test]
+fn only_the_known_programs_own_blocks_stay() {
+    for name in ["Companion Satellite", " companion satellite "] {
+        assert!(known_program_block(name), "{name:?}");
+    }
+    for name in ["", "Companion", "Companion Satellite 2", "MediaPlayer"] {
+        assert!(!known_program_block(name), "{name:?}");
+    }
 }

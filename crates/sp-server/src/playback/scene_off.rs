@@ -313,8 +313,9 @@ impl PlaybackEngine {
 
     /// #449: a presentation that is one sound from the network ("Hudba z
     /// Windows") starts it once it goes on program: there is nothing else to
-    /// choose, and after a restart its sound icon would play silence. One the
-    /// operator paused waits for ▶, as every item does.
+    /// choose, and after a restart its sound icon would play silence. So does
+    /// one that ended, failed or was skipped. One the operator paused waits
+    /// for ▶, as every item does.
     pub(super) async fn lone_sound_starts(&mut self, playlist_id: i64) {
         let video_id = match crate::presentation::ndi::lone_sound(&self.pool, playlist_id).await {
             Ok(Some(video_id)) => video_id,
@@ -324,11 +325,11 @@ impl PlaybackEngine {
                 return;
             }
         };
-        let last = self
-            .pipelines
-            .get(&playlist_id)
-            .map(|pp| pp.current_video_id);
-        if last.is_some_and(|last| last != Some(video_id)) {
+        let starts = self.pipelines.get(&playlist_id).is_some_and(|pp| {
+            let stopped = pp.paused_at.is_none() && !matches!(pp.state, PlayState::Playing { .. });
+            pp.current_video_id != Some(video_id) || stopped
+        });
+        if starts {
             info!(playlist_id, video_id, "on program - its only sound starts");
             let part = self.item_part(playlist_id, video_id).await;
             self.handle_play_item(playlist_id, video_id, None, part)

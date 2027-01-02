@@ -204,3 +204,19 @@ fn the_defaults_are_taken_from_the_active_store_only() {
         [None; 3]
     );
 }
+
+/// #448: on songs-snv Windows itself blocked Companion Satellite on networks
+/// of the kind Public, and dasio keeps the rules: they cut no one else off.
+#[test]
+fn windows_own_rules_for_companion_satellite_are_no_foreign_ones() {
+    let read = Ok(WmiRead {
+        firewall_rules: Ok(vec![
+            rule("{1}", Some("Companion Satellite"), None, None),
+            rule("{2}", Some(" companion satellite "), None, None),
+            rule("{3}", Some("Companion Satellite 2"), None, None),
+        ]),
+        ..wmi()
+    });
+    let rules = block_rules(&read).unwrap();
+    assert_eq!(rules.outside, ["Companion Satellite 2"]);
+}

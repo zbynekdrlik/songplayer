@@ -91,3 +91,27 @@ async fn one_added_in_place_of_another_starts() {
     engine.handle_scene_change(7, true).await;
     assert_eq!(playing(&engine), Some(new.1));
 }
+
+#[tokio::test]
+async fn one_that_stopped_by_itself_starts_again_on_the_next_cut() {
+    for stopped in [PlayEvent::Skip, PlayEvent::VideoEnded] {
+        let (mut engine, _cmds) = rig().await;
+        let videos = presentation(&mut engine, &[""]).await;
+        engine.handle_scene_change(7, true).await;
+        engine.handle_command(7, stopped.clone()).await;
+        assert_eq!(playing(&engine), None, "{stopped:?}");
+        engine.handle_scene_change(7, false).await;
+        engine.handle_scene_change(7, true).await;
+        assert_eq!(playing(&engine), Some(videos[0]), "{stopped:?}");
+    }
+}
+
+#[tokio::test]
+async fn one_that_plays_is_not_started_anew() {
+    let (mut engine, cmds) = rig().await;
+    presentation(&mut engine, &[""]).await;
+    engine.handle_scene_change(7, true).await;
+    assert!(played(&cmds).is_some());
+    engine.handle_scene_change(7, true).await;
+    assert!(played(&cmds).is_none(), "one Play");
+}

@@ -33,14 +33,22 @@ pub struct Completion {
 /// What one call asks for.
 #[derive(Debug, Clone)]
 pub struct Ask<'a> {
-    /// What it is for, in the log line of its price (#352).
+    /// What it is for: a fixed word (`AiTask::purpose`) in the log line of its
+    /// price (#352) and in the request, by which OpenRouter's accounting groups
+    /// the costs (#454). Never a name or a text of people.
     pub purpose: &'a str,
-    pub key: &'a str,
     pub model: &'a str,
     pub system: &'a str,
     pub user: &'a str,
     pub max_tokens: u32,
     pub timeout: Duration,
+    /// How long the model thinks (`low` …); `None` = its own default.
+    pub effort: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Reasoning<'a> {
+    effort: &'a str,
 }
 
 #[derive(Serialize)]
@@ -55,6 +63,10 @@ struct ChatRequest<'a> {
     messages: Vec<Message<'a>>,
     temperature: f64,
     max_tokens: u32,
+    /// [`Ask::purpose`].
+    user: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Reasoning<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +127,8 @@ fn request_body<'a>(ask: &Ask<'a>) -> ChatRequest<'a> {
         messages,
         temperature: 0.1,
         max_tokens: ask.max_tokens,
+        user: ask.purpose,
+        reasoning: ask.effort.map(|effort| Reasoning { effort }),
     }
 }
 
@@ -220,9 +234,9 @@ impl OpenRouterClient {
     }
 
     /// One completion: retried on a 429 / 5xx and on an answer with no text
-    /// ([`NoText`], #321), failed at once otherwise. An error names the
+    /// ([`NoText`], #321), failed at once otherwise. `key` is sent as the Bearer. An error names the
     /// model, never the key.
-    pub async fn complete(&self, ask: &Ask<'_>) -> Result<Completion> {
+    pub async fn complete(&self, key: &str, ask: &Ask<'_>) -> Result<Completion> {
         let url = format!("{}/chat/completions", self.api_url);
         let body = request_body(ask);
         for attempt in 0..self.retry.attempts() {
@@ -234,7 +248,7 @@ impl OpenRouterClient {
             let resp = self
                 .http
                 .post(&url)
-                .bearer_auth(ask.key)
+                .bearer_auth(key)
                 .timeout(ask.timeout)
                 .json(&body)
                 .send()
@@ -276,7 +290,7 @@ impl OpenRouterClient {
                     answer => return answer,
                 }
             }
-            let excerpt = redacted_excerpt(&without_input(&text), ask.key);
+            let excerpt = redacted_excerpt(&without_input(&text), key);
             if is_moderation_refusal(status.as_u16(), &text) {
                 warn!(status = %status, body = %excerpt, model = ask.model, "openrouter: refused by moderation");
                 return Err(anyhow::Error::new(ContentFiltered {

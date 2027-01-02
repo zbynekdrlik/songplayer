@@ -218,3 +218,75 @@ async fn chat_json_for_parses_the_answer() {
         .unwrap();
     assert_eq!((t.song.as_str(), t.artist.as_str()), ("S", "A"));
 }
+
+/// #454: every request says what it is for. Only the check after a deploy
+/// bounds the thinking and its length: a real task thinks as its model does.
+#[tokio::test]
+async fn a_request_says_its_purpose_and_the_check_is_cheap() {
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Sent {
+        user: String,
+        max_tokens: u32,
+        reasoning: Option<Effort>,
+        model: String,
+    }
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Effort {
+        effort: String,
+    }
+    let pool = pool().await;
+    let openrouter = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer("```json\n[1]\n```")))
+        .mount(&openrouter)
+        .await;
+    let client = AiClient::with_openrouter(pool.clone(), OpenRouterClient::new(openrouter.uri()));
+    for (name, value) in [
+        (SETTING_OPENROUTER_API_KEY, KEY),
+        ("ai_model_metadata", "x/y"),
+    ] {
+        set_setting(&pool, name, value).await.unwrap();
+    }
+    let task = AiTask::Metadata;
+    let real: Vec<u8> = client.chat_json_for(task, "s", "q").await.unwrap();
+    let check: Vec<u8> = client.check_json_for(task, "s", "q").await.unwrap();
+    assert_eq!((real, check), (vec![1], vec![1]));
+    let sent: Vec<Sent> = openrouter
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect();
+    let request = |user: &str, max_tokens, effort: Option<&str>| Sent {
+        user: user.into(),
+        max_tokens,
+        reasoning: effort.map(|e| Effort { effort: e.into() }),
+        model: "x/y".into(),
+    };
+    assert_eq!(
+        sent,
+        [
+            request("song_metadata", 32_000, None),
+            request("deploy_check", 1_000, Some("low")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_check_sends_nothing_while_paid_ai_is_off() {
+    let pool = pool().await;
+    let (openrouter, client) = rig(&pool).await;
+    set_setting(&pool, SETTING_OPENROUTER_API_KEY, KEY)
+        .await
+        .unwrap();
+    set_setting(&pool, SETTING_PAID_AI_ENABLED, "false")
+        .await
+        .unwrap();
+    let refused = client
+        .check_json_for::<Vec<u8>>(AiTask::Metadata, "", "q")
+        .await;
+    let why = format!("{:#}", refused.unwrap_err());
+    assert!(why.contains("paid AI is off"), "{why}");
+    assert!(openrouter.received_requests().await.unwrap().is_empty());
+}

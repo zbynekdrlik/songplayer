@@ -303,14 +303,15 @@ pub async fn translate(
     let n = song.track.lines.len();
     let prompt = build_prompt(n, &numbered, song.gender);
     client
-        .openrouter_chat(
-            "comparison",
-            c.model.trim(),
-            "",
-            &prompt,
-            CALL_TIMEOUT_S,
-            CALL_MAX_TOKENS,
-        )
+        .openrouter_chat(&crate::ai::openrouter::Ask {
+            purpose: sp_core::ai_tasks::PURPOSE_COMPARISON,
+            model: c.model.trim(),
+            system: "",
+            user: &prompt,
+            max_tokens: CALL_MAX_TOKENS,
+            timeout: std::time::Duration::from_secs(CALL_TIMEOUT_S),
+            effort: None,
+        })
         .await
         .map(|c| c.text)
         .map(|text| parse_translation_response(&text, n))

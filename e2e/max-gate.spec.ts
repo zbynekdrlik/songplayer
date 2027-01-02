@@ -156,11 +156,34 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     });
     expect(maxGateFailures(running(100), at(2_333))).toEqual([]);
     expect(maxGateFailures(running(100), at(3_833))).toEqual([]);
-    expect(maxGateFailures(running(100), at(2_332))).toEqual([
-      "the Spout sends start 2332 us after the vblank (median), not at the 19000 us phase (2333 us into the refresh)",
+    expect(maxGateFailures(running(100), at(2_331))).toEqual([
+      "the Spout sends start 2331 us after the vblank (median), not at the 19000 us phase (2333 us into the refresh)",
     ]);
     expect(maxGateFailures(running(100), at(3_834))).toEqual([
       "the Spout sends start 3834 us after the vblank (median), not at the 19000 us phase (2333 us into the refresh)",
+    ]);
+  });
+
+  test("the refresh is an estimate: each refresh a phase counts over may be 1 us off (#448)", () => {
+    // songs-snv 1.1.2027, 240 Hz: the last estimate read 4 166.349 us for a
+    // refresh of 4 166.57, four of them moved the wanted start to 2334, and
+    // sends that start at 2333 failed the gate.
+    const at = (send_phase_us_p50: number, compose_phase_us_p50 = 500) => ({
+      ...running(160),
+      vblank_period_ns: 4_166_349,
+      vblank_phase_us: 19_000,
+      send_phase_us_p50,
+      compose_phase_us: 13_000,
+      compose_phase_us_p50,
+    });
+    expect(maxGateFailures(running(100), at(2_333))).toEqual([]);
+    expect(maxGateFailures(running(100), at(2_330))).toEqual([]);
+    expect(maxGateFailures(running(100), at(2_329))).toEqual([
+      "the Spout sends start 2329 us after the vblank (median), not at the 19000 us phase (2334 us into the refresh)",
+    ]);
+    expect(maxGateFailures(running(100), at(2_333, 497))).toEqual([]);
+    expect(maxGateFailures(running(100), at(2_333, 496))).toEqual([
+      "the MAX composes start 496 us after the vblank (median), not at the 13000 us compose phase (500 us into the refresh)",
     ]);
   });
 
@@ -197,8 +220,8 @@ test.describe("SP-program-MAX post-deploy gate (#223 S2)", () => {
     });
     expect(maxGateFailures(running(100), at(12_333))).toEqual([]);
     expect(maxGateFailures(running(100), at(13_833))).toEqual([]);
-    expect(maxGateFailures(running(100), at(12_332))).toEqual([
-      "the MAX composes start 12332 us after the vblank (median), not at the 29000 us compose phase (12333 us into the refresh)",
+    expect(maxGateFailures(running(100), at(12_331))).toEqual([
+      "the MAX composes start 12331 us after the vblank (median), not at the 29000 us compose phase (12333 us into the refresh)",
     ]);
   });
 

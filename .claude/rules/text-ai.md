@@ -5,7 +5,7 @@ paths:
   - "crates/sp-core/src/ai_tasks*.rs"
   - "crates/sp-server/src/api/ai_openrouter*.rs"
   - "sp-ui/src/components/ai_task_settings.rs"
-  - "e2e/*openrouter*.ts"
+  - "e2e/post-deploy-metadata.spec.ts"
   - "e2e/settings-ai-tasks.spec.ts"
 ---
 # Text AI: every text task on OpenRouter (#321)
@@ -56,8 +56,14 @@ setting, the `claude_proxy` provider choice, CI's proxy gate,
   naming the status + `redacted_excerpt` (the key cut out BEFORE the
   300-char cut), never the key.
 - What was spent (#352): every answered call logs one INFO line `openrouter:
-  paid call` with `purpose` (the task's name, `probe`, `comparison`), the model,
-  the tokens and `cost_usd`. A new caller names its purpose.
+  paid call` with `purpose` (below), the model,
+  the tokens and `cost_usd`. The same word goes out as the request's `user` (#454:
+  OpenRouter's accounting groups the costs by it): `AiTask::purpose`,
+  `deploy_check`, `model_comparison`. A new caller names its purpose, a fixed word,
+  never a name or a text of people.
+- **A trial or a bulk job over about 1 USD** (a translate A/B, a reprocess of many
+  songs) says its price BEFORE it runs, reckoned from the `cost_usd` lines of such
+  calls, on its ticket, and airuleset hears it by `peer_send` (owner, 1.1.2027).
 - Tests: `crate::ai::test_support::{ai_client_at, ai_client_on,
   ai_client_unused}` — a client on a mock server root (`{uri}/v1`) with
   its own in-memory DB holding a test key (paid AI on) and no real waits;
@@ -99,12 +105,11 @@ blind before it ships (below).
 
 ## Live gate and the A/B
 
-- `POST /api/v1/ai/openrouter/probe {"model"?}` (always 200, `ok:false` +
-  why) sends one tiny completion through the tasks' own call;
-  `e2e/post-deploy-openrouter.spec.ts` runs it on SNV (decision
-  `e2e/openrouter-gate.ts`); PP's subset does not (paid AI off).
-  The metadata chain's text provider is also probed live by
-  `e2e/post-deploy-metadata.spec.ts` (`[openrouter, gemini]`).
+- `e2e/post-deploy-metadata.spec.ts` is the live gate, the only paid text call of a
+  deploy (#454): `POST /api/v1/metadata/probe` has the metadata chain's OpenRouter
+  provider name one fixed video through the tasks' own call, with at most 1 000
+  tokens out and effort `low`. The default model thinks always (`reasoning.mandatory`
+  on OpenRouter's model list), so `low` is the least. PP's subset does not (paid AI off).
 - The blind translation A/B — the evidence for any later model change:
   `POST /api/v1/ai/translate-ab {"youtube_ids", "candidates"?: [{model}]}`
   (OpenRouter models; default the first run's three,

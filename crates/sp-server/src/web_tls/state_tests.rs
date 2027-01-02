@@ -143,3 +143,21 @@ fn a_keep_of_the_name_before_is_not_heard_for_the_next_one() {
 fn the_process_has_one_state() {
     assert!(Arc::ptr_eq(global(), global()));
 }
+
+/// Another program had the port and is gone (#448): nobody gets in any more.
+#[test]
+fn a_port_lost_while_serving_is_no_longer_listening() {
+    let (web_tls, keep) = begun();
+    web_tls.told(keep, https(Some(5_000), None));
+    web_tls.bound(addr());
+    assert!(web_tls.bind_failed("taken".into()));
+    assert!(!web_tls.bind_failed("taken".into()), "said once");
+    let status = web_tls.status();
+    assert_eq!(
+        (status.state, status.listening),
+        (WebTlsState::Waiting, false)
+    );
+    assert_eq!(status.last_error.as_deref(), Some("taken"));
+    web_tls.bound(addr());
+    assert_eq!(web_tls.status().state, WebTlsState::Serving);
+}

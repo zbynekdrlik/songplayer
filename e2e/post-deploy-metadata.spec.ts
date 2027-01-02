@@ -14,8 +14,9 @@
  * to the DB) to name one fixed real video. A broken key format, a retired
  * model or a refused OpenRouter key now fails the deploy. It calls the two
  * paid providers once per deploy (the OpenRouter text provider with the
- * metadata task's model, #321; one grounded Gemini search + its clean-up
- * pass).
+ * metadata task's model, #321, at the least thinking; one grounded Gemini
+ * search + its clean-up pass). #454: this is the deploy's only OpenRouter
+ * call, so it is the live gate of every text task's path too.
  *
  * It replaces the old "at least one normalized video has Gemini metadata"
  * assertion of post-deploy-flac.spec.ts, which PASSED on 29.9.2026 with 108

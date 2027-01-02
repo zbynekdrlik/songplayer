@@ -8,10 +8,12 @@ use std::sync::Mutex;
 
 use axum::routing::get;
 use sp_core::web_tls::{WebTlsState, WebTlsStatus};
+use tokio::net::TcpListener;
 use wstack_https::Token;
 
-use super::test_certs::{TestCa, connect, handshake};
+use super::test_certs::{TestCa, connect, free_addr, handshake};
 use super::*;
+use crate::dante_guard::GuardedListener;
 use crate::db::models::set_setting;
 use crate::exit_wait::wait_ended;
 
@@ -51,7 +53,6 @@ async fn rig(addr: &str) -> Rig {
         state: state.clone(),
         addr: addr.parse().unwrap(),
         settings_every: Duration::from_millis(20),
-        bind_retry: Duration::from_millis(50),
         keep: Arc::new(move |name, store, tell| {
             let found = store.token().unwrap();
             assert!(
@@ -137,13 +138,21 @@ async fn presented(addr: SocketAddr, name: &str, ca: &TestCa) -> Vec<u8> {
     panic!("never served");
 }
 
+/// Whether nobody listens at `addr`, now or a moment later: what runs in the
+/// port ends by itself after it was dropped.
 async fn refused(addr: SocketAddr) -> bool {
-    tokio::net::TcpStream::connect(addr).await.is_err()
+    for _ in 0..50 {
+        if tokio::net::TcpStream::connect(addr).await.is_err() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
 }
 
 #[tokio::test]
 async fn without_a_name_nothing_is_bound_and_nothing_is_kept() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     rig.set(SETTING_ACME_CF_TOKEN, &"t".repeat(24)).await;
     // A name written past the checked PATCH counts as none.
     rig.set(SETTING_WEB_TLS_NAME, "../evil.example.org").await;
@@ -158,7 +167,7 @@ async fn without_a_name_nothing_is_bound_and_nothing_is_kept() {
 
 #[tokio::test]
 async fn a_name_set_while_running_is_served_and_a_cleared_one_closes_the_port() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let pair = ca.stored(rig.dir.path(), NAME, 90);
     rig.start();
@@ -186,7 +195,7 @@ async fn a_name_set_while_running_is_served_and_a_cleared_one_closes_the_port() 
 
 #[tokio::test]
 async fn a_changed_token_is_used_at_once_on_the_same_open_port() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     ca.stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
@@ -213,7 +222,7 @@ async fn a_changed_token_is_used_at_once_on_the_same_open_port() {
 
 #[tokio::test]
 async fn without_a_token_it_says_so_and_refuses_a_handshake_at_once() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
     let status = rig
@@ -233,7 +242,7 @@ async fn without_a_token_it_says_so_and_refuses_a_handshake_at_once() {
 /// start after it, with the same end: none is asked for.
 #[tokio::test]
 async fn the_certificate_of_an_older_songplayer_is_served() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let pair = ca.pair(NAME, 80);
     let folder = rig.dir.path().join("tls").join(NAME);
@@ -256,7 +265,7 @@ async fn the_certificate_of_an_older_songplayer_is_served() {
 /// tried again without a restart.
 #[tokio::test]
 async fn an_older_certificate_that_cannot_be_stored_yet_is_waited_for() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let pair = ca.pair(NAME, 80);
     let folder = rig.dir.path().join("tls").join(NAME);
@@ -285,7 +294,7 @@ async fn an_older_certificate_that_cannot_be_stored_yet_is_waited_for() {
 async fn an_older_certificate_that_cannot_be_used_is_not_waited_for() {
     let foreign = TestCa::make().pair(OTHER, 80).text;
     for older in [foreign.as_bytes(), b"damaged \xff\xfe"] {
-        let mut rig = rig("127.0.0.1:0").await;
+        let mut rig = rig(&free_addr().to_string()).await;
         let folder = rig.dir.path().join("tls").join(NAME);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("certificate.pem"), older).unwrap();
@@ -302,7 +311,7 @@ async fn an_older_certificate_that_cannot_be_used_is_not_waited_for() {
 #[tokio::test]
 async fn an_older_certificate_that_cannot_be_deleted_holds_nothing_up() {
     use std::os::unix::fs::PermissionsExt as _;
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let folder = rig.dir.path().join("tls").join(NAME);
     std::fs::create_dir_all(&folder).unwrap();
@@ -343,7 +352,7 @@ fn a_reason_is_logged_once_and_a_new_one_again() {
 #[tokio::test]
 async fn an_open_request_is_answered_before_the_end() {
     use tokio::io::AsyncWriteExt as _;
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     ca.stored(rig.dir.path(), NAME, 90);
     let (asked, answered) = (watch::channel(false).0, watch::channel(false).0);
@@ -369,7 +378,7 @@ async fn an_open_request_is_answered_before_the_end() {
 
 #[tokio::test]
 async fn a_token_that_cannot_be_stored_is_tried_again() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     TestCa::make().stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.start();
@@ -389,7 +398,7 @@ async fn a_token_that_cannot_be_stored_is_tried_again() {
 /// A cleared token leaves the disk also when no name is set any more.
 #[tokio::test]
 async fn a_token_cleared_after_the_name_is_taken_off_the_disk() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     TestCa::make().stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
     rig.set(SETTING_ACME_CF_TOKEN, &"a".repeat(24)).await;
@@ -414,7 +423,7 @@ async fn a_token_cleared_after_the_name_is_taken_off_the_disk() {
 
 #[tokio::test]
 async fn a_due_certificate_is_served_with_the_reason_it_is_not_renewed() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let pair = ca.stored(rig.dir.path(), NAME, 10);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
@@ -429,7 +438,7 @@ async fn a_due_certificate_is_served_with_the_reason_it_is_not_renewed() {
 
 #[tokio::test]
 async fn another_name_has_a_certificate_of_its_own() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     let first = ca.stored(rig.dir.path(), NAME, 90);
     let second = ca.stored(rig.dir.path(), OTHER, 80);
@@ -483,7 +492,7 @@ async fn a_taken_port_costs_https_only_and_is_tried_again() {
 
 #[tokio::test]
 async fn an_unreadable_database_changes_nothing_and_the_shutdown_closes_the_port() {
-    let mut rig = rig("127.0.0.1:0").await;
+    let mut rig = rig(&free_addr().to_string()).await;
     let ca = TestCa::make();
     ca.stored(rig.dir.path(), NAME, 90);
     rig.set(SETTING_WEB_TLS_NAME, NAME).await;
@@ -510,8 +519,13 @@ fn the_exit_waits_longer_than_the_task_s_own_wait() {
 /// killed. (On Windows tokio's own bind makes one; on Unix none does.)
 #[tokio::test]
 async fn a_running_child_process_does_not_keep_the_port_open() {
-    let listener = open("127.0.0.1:0".parse().unwrap()).unwrap();
-    let addr = listener.local_addr().unwrap();
+    let addr = free_addr();
+    let (told, mut open) = watch::channel(false);
+    let tell = move |why: Option<String>| {
+        told.send_replace(why.is_none());
+    };
+    let listener = Shared::open(addr, vec![NAME.into()], |_, _| true, tell);
+    open.wait_for(|open| *open).await.unwrap();
     let (program, args): (&str, &[&str]) = if cfg!(windows) {
         ("ping", &["-n", "60", "127.0.0.1"])
     } else {

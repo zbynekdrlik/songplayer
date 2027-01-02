@@ -174,7 +174,7 @@ process for this.
     MSFT_NetFirewallRule WHERE Action = 4 AND Enabled = 1` with the same
     ActiveStore context (`query_firewall_rules`, `block_rules`: a rule is
     the group's by its `RuleGroup` or `DisplayGroup`, trimmed, ASCII case
-    ignored; one outside is named by `DisplayName`, else `InstanceID`). At
+    ignored; one outside is named by `DisplayName`, else `InstanceID`; #448: a name in `KNOWN_PROGRAM_BLOCKS` is left out). At
     most `MAX_ROWS` = 64 rows come back: more enabled Block rules than that
     read as outside ones / a wrong count, never as the standard.
   - The verdict (`prod_env_firewall.rs::problems`, pure): an unread profile

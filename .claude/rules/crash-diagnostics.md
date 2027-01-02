@@ -23,17 +23,14 @@ aborts on allocation failure under BOTH panic strategies), or a native
 `__fastfail` (stack-cookie check = 2, etc.). Do NOT add `panic = "abort"` to
 `src-tauri` — changing the panic strategy is out of scope; only debuginfo was added.
 
-**A tracing-only crash record is NOT durable — this is the trap.**
-`src-tauri/src/lib.rs::setup_logging()` wires the file layer through
-`tracing_appender::non_blocking`, whose `WorkerGuard` drains the buffered channel
-only on **Drop**. A non-panic `abort()` (alloc failure / fast-fail) skips Drop
-entirely, so a message sent to `tracing::error!` can sit in the channel and never
-reach disk. Therefore the panic hook
-(`crates/sp-server/src/panic_hook.rs::install_panic_hook`) writes the crash record
-**synchronously with an explicit `flush()`** to a dedicated `<data-dir>/songplayer-panic.log`
-(append), and only ALSO emits `tracing::error!(target = "panic")` as best-effort. If you
-change the logging writer, keep the synchronous crash-file path — do not "simplify" it to
-tracing-only.
+**The log and the crash file.** The daily log is wstack's (`wstack_log::start` in
+`src-tauri/src/lib.rs`, #455): a queue, which a Rust panic, tray Exit and a server that did
+not start write out before the process ends (2 s at the longest). A non-panic `abort()`
+runs none of them, so its last lines can be missing. Our hook
+(`crates/sp-server/src/panic_hook.rs::install_panic_hook`) runs before wstack's and writes
+its record **synchronously** to `<data-dir>/songplayer-panic.log` (append): only there are the
+build's sha and the backtrace, and `sp-audio-host` has no other. Keep that file, and install
+our hook AFTER the log begins, or the log's line is not waited for.
 
 **The crash file rotates (#261):** `songplayer-panic.log` (and the ASIO
 host's `sp-audio-host-panic.log`) is renamed to `<name>.1` once it holds
